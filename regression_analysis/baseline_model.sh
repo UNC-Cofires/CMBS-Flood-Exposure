@@ -8,7 +8,7 @@
 #SBATCH --mail-type=all
 #SBATCH --job-name=baseline_model
 #SBATCH --mail-user=kieranf@email.unc.edu
-#SBATCH --array=2
+#SBATCH --array=0,1,2,3
 
 module purge
 module load r/4.5.0
