@@ -2,6 +2,7 @@ library(dplyr)
 library(tidyr)
 library(tibble)
 library(fixest)
+library(ggplot2)
 
 # Function to re-sample data by cluster with replacement
 
@@ -611,3 +612,133 @@ in_time_placebo_test <- function(res, panel_data, cluster_var, alpha=0.05) {
   
   return(placebo_test_results)
 }
+
+# Function to calculate conditional average treatment effect on the treated (CATT)
+# from imputed potential outcomes and bootstrapped replicates for continuous covariates. 
+# Note that the covariate should be attached to the imputed.po.est and imputed.po.rep
+# dataframes before passing them to this function.
+catt_continuous <- function(imputed.po.est,
+                            imputed.po.rep,
+                            outcome="Y_delta",
+                            covariate="treatment_intensity",
+                            included_periods=c(0),
+                            ticks=NULL,
+                            alpha=0.05){
+  
+  # Specify levels over which to calculate CATT if not provided by user
+  if (is.null(ticks)){
+    LB <- quantile(imputed.po.est[[covariate]],0.01)
+    UB <- quantile(imputed.po.est[[covariate]],0.99)
+    ticks <- seq(LB,UB,length.out=201)
+  }
+  
+  # Create index for each tick
+  tick.number <- 1:length(ticks)
+  
+  # Filter to periods of interest and rename columns
+  imputed.po.est <- imputed.po.est[imputed.po.est$r %in% included_periods,] %>% rename(x = !!covariate, y = !!outcome)
+  imputed.po.rep <- imputed.po.rep[imputed.po.rep$r %in% included_periods,] %>% rename(x = !!covariate, y = !!outcome)
+  
+  # Predict CATT using actual imputed outcomes
+  catt.est <- data.frame(tick.number = tick.number, x = ticks)
+  mod <- gam(y ~ s(x), data = imputed.po.est, method = "REML")
+  catt.est$CATT <- predict(mod, newdata = catt.est, type = "response", se.fit = FALSE)
+  
+  # Predict CATT using bootstrapped outcomes
+  nboot <- max(imputed.po.rep$replicate)
+  catt.boot.list <- vector("list", length = nboot)
+  
+  for (i in 1:nboot){
+    
+    replicate_data <- imputed.po.rep[imputed.po.rep$replicate==i,]
+    catt.rep <- data.frame(tick.number = tick.number, x = ticks)
+    mod <- gam(y ~ s(x), data = replicate_data, method = "REML")
+    catt.rep$CATT <- predict(mod, newdata = catt.rep, type = "response", se.fit = FALSE)
+    catt.rep$replicate <- i
+    catt.boot.list[[i]] <- catt.rep
+    
+  }
+  
+  catt.rep <- bind_rows(catt.boot.list)
+  
+  # Calculate bootstrapped SEs, CIs, and p-values for CATT estimates
+  se.est <- catt.rep %>%
+    group_by(tick.number) %>%
+    summarize(se = sd(CATT))
+  
+  catt.est <- left_join(catt.est,se.est,by="tick.number")
+  
+  z <- qnorm(1-alpha/2)
+  catt.est$ci.lo <- catt.est$CATT - z*catt.est$se
+  catt.est$ci.hi <- catt.est$CATT + z*catt.est$se
+  
+  z_stat = catt.est$CATT/catt.est$se
+  catt.est$p.value <- 2 * pnorm(-abs(z_stat))
+  
+  # Drop tick number column and return result
+  catt.est <- catt.est %>% select(-tick.number)
+  
+  return(catt.est)
+}
+
+# Function to calculate conditional average treatment effect on the treated (CATT)
+# from imputed potential outcomes and bootstrapped replicates for categorical covariates. 
+
+catt_categorical <- function(imputed.po.est,
+                             imputed.po.rep,
+                             outcome="Y_delta",
+                             covariate="floodzone",
+                             alpha=0.05){
+  
+  
+  # Rename columns
+  imputed.po.est <- imputed.po.est %>% rename(x = !!covariate, y = !!outcome)
+  imputed.po.rep <- imputed.po.rep %>% rename(x = !!covariate, y = !!outcome)
+  
+  # Compute CATT using imputed potential outcomes
+  catt.est <- imputed.po.est %>% 
+    group_by(x,r) %>% 
+    summarize(
+      CATT = mean(y),
+      n_cells = n())
+  
+  # Calculate standard error from bootstrapped replicates
+  se.est <- imputed.po.rep %>% 
+    group_by(replicate,x,r) %>% 
+    summarize(CATT = mean(y)) %>%
+    group_by(x,r) %>%
+    summarize(se = sd(CATT))
+  
+  catt.est <- left_join(catt.est,se.est,by=c("x","r"))
+  
+  # Compute CIs and p-values
+  
+  z <- qnorm(1-alpha/2)
+  catt.est$ci.lo <- catt.est$CATT - z*catt.est$se
+  catt.est$ci.hi <- catt.est$CATT + z*catt.est$se
+  
+  z_stat = catt.est$CATT/catt.est$se
+  catt.est$p.value <- 2 * pnorm(-abs(z_stat))
+  
+  catt.est <- catt.est %>% relocate(n_cells, .after = last_col())
+  
+  return(catt.est)
+}
+
+# Helper function to plot CATT estimates over continuous covariate
+plot_catt_continuous <- function(catt.est,xlabel="X",ylabel="CATT"){
+  
+  p <- ggplot(catt.est, aes(x = x, y = CATT)) +
+    geom_ribbon(aes(ymin = ci.lo, ymax = ci.hi),
+                fill = "steelblue", alpha = 0.2) +
+    geom_line(color = "steelblue", linewidth = 1) +
+    labs(
+      x = xlabel,
+      y = ylabel
+    ) +
+    theme_minimal()
+  
+  return(p)
+  
+}
+
