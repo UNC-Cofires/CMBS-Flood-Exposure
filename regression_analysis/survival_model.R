@@ -93,7 +93,7 @@ option_list <- list(
   make_option("--filter_op", type = "character", default = "eq"),
   make_option("--filter_val", type = "character", default = NULL),
   make_option("--proptype", type = "character", default = "MF"),
-  make_option("--nboots",    type = "integer",   default = 5)
+  make_option("--nboots",    type = "integer",   default = 200)
 )
 
 params <- parse_args(OptionParser(option_list = option_list))
@@ -177,6 +177,7 @@ D60_res <- cif_counterfactual_imputation(panel_data,
                                          under_treatment_col=params$treatment_variable,
                                          target_outcome="D60",
                                          competing_outcomes=c("zero_balance_flag","defeased_released_flag"),
+                                         covariates=c("securltv","securdscr"),
                                          cluster_var=geog_unit,
                                          nboot=params$nboots)
 
@@ -189,6 +190,7 @@ modification_res <- cif_counterfactual_imputation(panel_data,
                                                   under_treatment_col=params$treatment_variable,
                                                   target_outcome="modification_flag",
                                                   competing_outcomes=c("zero_balance_flag","defeased_released_flag"),
+                                                  covariates=c("securltv","securdscr"),
                                                   cluster_var=geog_unit,
                                                   nboot=params$nboots)
 
@@ -201,6 +203,7 @@ zero_balance_res <- cif_counterfactual_imputation(panel_data,
                                                   under_treatment_col=params$treatment_variable,
                                                   target_outcome="zero_balance_flag",
                                                   competing_outcomes=c("defeased_released_flag"),
+                                                  covariates=c("securltv","securdscr"),
                                                   cluster_var=geog_unit,
                                                   nboot=params$nboots)
 
@@ -213,6 +216,7 @@ vol_prepay_res <- cif_counterfactual_imputation(panel_data,
                                                 under_treatment_col=params$treatment_variable,
                                                 target_outcome="vol_prepay",
                                                 competing_outcomes=c("zero_balance_flag","defeased_released_flag"),
+                                                covariates=c("securltv","securdscr"),
                                                 cluster_var=geog_unit,
                                                 nboot=params$nboots)
 
@@ -225,6 +229,7 @@ defeasance_res <- cif_counterfactual_imputation(panel_data,
                                                 under_treatment_col=params$treatment_variable,
                                                 target_outcome="defeased_released_flag",
                                                 competing_outcomes=c("zero_balance_flag"),
+                                                covariates=c("securltv","securdscr"),
                                                 cluster_var=geog_unit,
                                                 nboot=params$nboots)
 

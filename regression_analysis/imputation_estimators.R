@@ -223,6 +223,7 @@ impute_cif <- function(data,
                        under_treatment_col="under_treatment",
                        target_outcome="D60",
                        competing_outcomes=c("zero_balance_flag","defeased_released_flag"),
+                       covariates=NULL,
                        baseline_hazard_strata="vintage_term",
                        region_strata="cbsa_title",
                        iter=50000,
@@ -238,6 +239,10 @@ impute_cif <- function(data,
                      target_outcome)
   
   required_cols <- c(required_cols,competing_outcomes)
+  
+  if (!is.null(covariates)){
+    required_cols <- c(required_cols,covariates)
+  }
   
   data <- data[complete.cases(data[,required_cols]),]
   
@@ -265,6 +270,9 @@ impute_cif <- function(data,
   
   # Get columns of interest
   relevant_cols <- c("id","t","baseline_hazard_strata","region","D","D_new","r","Y_target","Y_competing","Y_any")
+  if (!is.null(covariates)){
+    relevant_cols <- c(relevant_cols,covariates)
+  }
   data <- data[,relevant_cols]
   
   # Drop entries after outcome occurs
@@ -284,7 +292,11 @@ impute_cif <- function(data,
   treated_obs <- data[data$D==1,]
   
   # Create treatment cohorts
-  treatment_cohorts <- treated_obs[treated_obs$D_new==1,c("id","t","baseline_hazard_strata","region")]
+  treated_cols <- c("id","t","baseline_hazard_strata","region")
+  if (!is.null(covariates)){
+    treated_cols <- c(treated_cols,covariates)
+  }
+  treatment_cohorts <- treated_obs[treated_obs$D_new==1,treated_cols]
   treatment_cohorts <- treatment_cohorts %>% rename(g = t)
   
   # Explode cohorts dataframe so that each loan has one row per potential year under treatment
@@ -332,14 +344,25 @@ impute_cif <- function(data,
   
   # Fit outcome models using untreated observations
   
+  if (!is.null(covariates)){
+    target_fml <- paste("Y_target ~", paste(covariates, collapse = " + "), " | baseline_hazard + region")
+    competing_fml <- paste("Y_competing ~", paste(covariates, collapse = " + "), " | baseline_hazard + region")
+  }else{
+    target_fml <- "Y_target ~ 1 | baseline_hazard + region"
+    competing_fml <- "Y_competing ~ 1 | baseline_hazard + region"
+  }
+  
+  target_fml <- as.formula(target_fml)
+  competing_fml <- as.formula(competing_fml)
+  
   # Target event
-  target_mod <- feglm(Y_target ~ 1 | baseline_hazard + region,
+  target_mod <- feglm(target_fml,
                       data = untreated_obs,
                       family = binomial(link="logit"),
                       fixef.iter = iter, fixef.tol = tol, fixef.rm = "none")
   
   # Competing events
-  competing_mod <- feglm(Y_competing ~ 1 | baseline_hazard + region,
+  competing_mod <- feglm(competing_fml,
                          data = untreated_obs,
                          family = binomial(link="logit"),
                          fixef.iter = iter, fixef.tol = tol, fixef.rm = "none")
@@ -400,6 +423,7 @@ cif_counterfactual_imputation <- function(data,
                                           under_treatment_col="under_treatment",
                                           target_outcome="D60",
                                           competing_outcomes=c("zero_balance_flag","defeased_released_flag"),
+                                          covariates=NULL,
                                           baseline_hazard_strata="vintage_term",
                                           region_strata="cbsa_title",
                                           cluster_var="zipcode",
@@ -417,6 +441,7 @@ cif_counterfactual_imputation <- function(data,
                     under_treatment_col=under_treatment_col,
                     target_outcome=target_outcome,
                     competing_outcomes=competing_outcomes,
+                    covariates=covariates,
                     baseline_hazard_strata=baseline_hazard_strata,
                     region_strata=region_strata,
                     iter=iter,
@@ -441,6 +466,7 @@ cif_counterfactual_imputation <- function(data,
                       under_treatment_col=under_treatment_col,
                       target_outcome=target_outcome,
                       competing_outcomes=competing_outcomes,
+                      covariates=covariates,
                       baseline_hazard_strata=baseline_hazard_strata,
                       region_strata=region_strata,
                       iter=iter,
