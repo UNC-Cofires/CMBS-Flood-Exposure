@@ -54,6 +54,7 @@ loan_usecols = ['masterloanidtrepp',
                 'obal',
                 'securltv',
                 'securdscr',
+                'securnetcfdscr',
                 'dlqderivedcd',
                 'prepaycd',
                 'realizedloss',
@@ -77,6 +78,13 @@ loan_usecols = ['masterloanidtrepp',
                 'priorfyocc']
 
 loans = pd.read_parquet(loan_path,columns=loan_usecols)
+
+# Harmonize securitization DSCR column (Make NCF DSCR the default; fall back to NOI DSCR if missing)
+noi_dscr = loans['securdscr'].copy()
+ncf_dscr = loans['securnetcfdscr'].copy()
+ncf_dscr[ncf_dscr.isna()] = noi_dscr[ncf_dscr.isna()]
+loans['securdscr'] = ncf_dscr
+loans.drop(columns=['securnetcfdscr'],inplace=True)
 
 # Read in prop file
 prop_path = os.path.join(pwd,'filtered_properties.parquet')
