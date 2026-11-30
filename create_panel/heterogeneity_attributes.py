@@ -3,6 +3,7 @@ import pandas as pd
 import geopandas as gpd
 import matplotlib.pyplot as plt
 import os
+from itertools import product
 from src.utils.config import find_project_root, load_config
 
 ### *** HELPER FUNCTIONS *** ###
@@ -33,8 +34,13 @@ crs = config['gis_params']['geographic_crs']
 # Read in panel data
 panel = pd.read_parquet('panel_outcome_data_combined.parquet')
 
-# Create dataframe that we'll use to store attributes across which we'll examine heterogeneity in treatment effects
+# Create dataframe that we'll use to store property-specific attributes across which we'll examine heterogeneity in treatment effects
 hte_attributes = panel[['loanid','year']].copy()
+
+# Create dataframe that we'll use to examine HTE with respect to direct / indirect damage
+loanids = list(panel['loanid'].unique())
+years = list(np.arange(1998,2025+1,1))
+hte_direct_damage = pd.DataFrame(product(loanids,years),columns=['loanid','year'])
 
 # Get locations of loans/properties
 loans = panel[['loanid','propname','proptype','latitude','longitude']].drop_duplicates(subset='loanid').reset_index(drop=True)
@@ -151,14 +157,11 @@ groundsource['groundsource_assessed_damage'] = groundsource['groundsource_assess
 groundsource = groundsource.groupby(['loanid','year']).agg({'groundsource_assessed_damage':'max'}).reset_index()
 
 ## Combine data sources
-direct_damage = panel[['loanid','year']].copy()
-direct_damage = pd.merge(direct_damage,fldex,on=['loanid','year'],how='left').fillna(0)
-direct_damage = pd.merge(direct_damage,fema,on=['loanid','year'],how='left').fillna(0)
-direct_damage = pd.merge(direct_damage,groundsource,on=['loanid','year'],how='left').fillna(0)
-direct_damage = direct_damage.rename(columns={'NC_FLDEX':'FLDEX_assessed_damage'})
-direct_damage['any_assessed_damage'] = (direct_damage[['FLDEX_assessed_damage','FEMA_assessed_damage','groundsource_assessed_damage']].sum(axis=1) > 0).astype('int64[pyarrow]')
-
-hte_attributes = pd.merge(hte_attributes,direct_damage,on=['loanid','year'],how='left')
+hte_direct_damage = pd.merge(hte_direct_damage,fldex,on=['loanid','year'],how='left').fillna(0)
+hte_direct_damage = pd.merge(hte_direct_damage,fema,on=['loanid','year'],how='left').fillna(0)
+hte_direct_damage = pd.merge(hte_direct_damage,groundsource,on=['loanid','year'],how='left').fillna(0)
+hte_direct_damage = hte_direct_damage.rename(columns={'NC_FLDEX':'FLDEX_assessed_damage'})
+hte_direct_damage['any_assessed_damage'] = (hte_direct_damage[['FLDEX_assessed_damage','FEMA_assessed_damage','groundsource_assessed_damage']].sum(axis=1) > 0).astype('int64[pyarrow]')
 
 ### *** LOCAL HOUSING MARKET CHARACTERISTICS *** ###
 
@@ -215,5 +218,8 @@ hte_attributes = pd.merge(hte_attributes,housing_market.drop(columns='geometry')
 
 ### *** SAVE RESULTS *** ###
 
-outname = os.path.join(pwd,'heterogeneity_attributes.parquet')
+outname = os.path.join(pwd,'heterogeneity_property_attributes.parquet')
 hte_attributes.to_parquet(outname)
+
+outname = os.path.join(pwd,'heterogeneity_direct_damage.parquet')
+hte_direct_damage.to_parquet(outname)
