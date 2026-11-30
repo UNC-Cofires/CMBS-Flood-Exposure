@@ -21,156 +21,318 @@ project_root <- dirname(pwd)
 config_path <- file.path(project_root,"config.yaml")
 config <- read_yaml(config_path)
 
-### *** PARSE COMMAND-LINE ARGUMENTS *** ###
-
-# Get name of scenario and property type
-option_list <- list(
-  #make_option("--name", type = "character", default = format(Sys.time(), "%Y-%m-%d_model_run")),
-  make_option("--name", type = "character", default = "base_case"),
-  make_option("--proptype", type = "character", default = "GSE-MF")
-)
-
-# Load full set of user-defined parameters used in model run
-params <- parse_args(OptionParser(option_list = option_list))
-fitted_dir <- file.path(pwd,glue("fitted_models/{params$name}/{params$proptype}"))
-params <- fromJSON(file.path(fitted_dir,"params.json"))
+# Create folder for output
+outfolder <- file.path(pwd,"heterogeneity_analysis")
+dir.create(outfolder,recursive=TRUE)
 
 ### *** LOAD DATA *** ###
 
-# Data used in estimation sample
-panel_data <- readRDS(file.path(fitted_dir,glue("{params$proptype}_data.rds")))
+# Main dataset
+panel_data <- read_parquet(file.path(project_root,"create_panel/panel_outcome_data_combined.parquet"))
+panel_data <- panel_data %>% rename(id=loanid,t=year)
 
-# Postprocessed ATT estimates and bootstrap replicates
-D60_res <- readRDS(file.path(fitted_dir,glue("{params$proptype}_D60_did.rds")))
-occ_res <- readRDS(file.path(fitted_dir,glue("{params$proptype}_occ_did.rds")))
-noi_res <- readRDS(file.path(fitted_dir,glue("{params$proptype}_noi_did.rds")))
-rev_res <- readRDS(file.path(fitted_dir,glue("{params$proptype}_rev_did.rds")))
-exp_res <- readRDS(file.path(fitted_dir,glue("{params$proptype}_exp_did.rds")))
-dscr_below_one_res <- readRDS(file.path(fitted_dir,glue("{params$proptype}_dscr_below_one_did.rds")))
-missing_noi_res <- readRDS(file.path(fitted_dir,glue("{params$proptype}_missing_noi_did.rds")))
+relevant_cols <- c("id",
+                   "t",
+                   "vintage",
+                   "securltv",
+                   "securdscr",
+                   "propyear",
+                   "units",
+                   "rentarea",
+                   "num_structures",
+                   "structure_footprint_sqmeters",
+                   "floodzone",
+                   "structure_floodplain_share",
+                   "pctrollnext2years",
+                   "remainingterm")
 
-### *** CATT on occupancy given flood zone *** ###
+panel_data <- panel_data[,relevant_cols]
 
-# Get data on flood zone
-floodzone <- panel_data[c("loanid","floodzone")] %>% rename(id=loanid)
-floodzone <- floodzone %>% distinct()
+# Property attributes across which to examine heterogeneity in treatment effects
+hte_attributes <- read_parquet(file.path(project_root,"create_panel/heterogeneity_property_attributes.parquet"))
+hte_attributes <- hte_attributes %>% rename(id=loanid,t=year)
+hte_attributes <- left_join(panel_data,hte_attributes,by=c("id","t"))
 
-# Get imputed potential outcomes
-res <- occ_res
+# Information on which properties have additional evidence of direct physical damage
+hte_direct_damage <- read_parquet(file.path(project_root,"create_panel/heterogeneity_direct_damage.parquet"))
+hte_direct_damage <- hte_direct_damage %>% rename(id=loanid,g=year)
+
+### *** CALCULATE DERIVED ATTRIBUTES *** ###
+
+## Implied number of floors
+
+# Convert combined footprint of all structures to square feet
+sqft_per_sqmeter <- 10.7639
+structure_footprint_sqft <- sqft_per_sqmeter*hte_attributes$structure_footprint_sqmeters
+
+# Load factor to account for non-rentable areas like common spaces, hallways, and stairwells
+load_factor <- 1.25
+
+# Average size of apartment units in the United States
+# Source: Table HC10.9 of EIA residential energy consumption survey
+# (average among apartments with 5+ units in 2024)
+average_sqft_per_unit <- 918
+
+# Calculate implied number of floors for multifamily properties
+num_units <- hte_attributes$units
+implied_num_floors_units <- load_factor*average_sqft_per_unit*num_units/structure_footprint_sqft
+hte_attributes$implied_num_floors_units <- implied_num_floors_units
+
+# Calculate implied number of floors for retail and office properties
+rentarea <- hte_attributes$rentarea
+implied_num_floors_rentarea <- load_factor*rentarea/structure_footprint_sqft
+hte_attributes$implied_num_floors_rentarea <- implied_num_floors_rentarea
+
+## Clean outliers in selected property attributes
+
+# Clip year built at 1900
+hte_attributes$propyear <- pmax(hte_attributes$propyear,1900)
+
+# Clip number of floors at 20
+hte_attributes$implied_num_floors_units <- pmin(hte_attributes$implied_num_floors_units,50)
+hte_attributes$implied_num_floors_rentarea <- pmin(hte_attributes$implied_num_floors_rentarea,50)
+
+# Clip number of units at 500
+hte_attributes$units <- pmin(hte_attributes$units,500)
+
+# Clip population density at 20,000/km2
+hte_attributes$population_per_km2 <- pmin(hte_attributes$population_per_km2,20000)
+
+# Clip population density at 20,000/km2
+hte_attributes$population_per_km2 <- pmin(hte_attributes$population_per_km2,20000)
+
+### *** ANALYZE HETEROGENEITY IN TREATMENT EFFECTS *** ###
+
+## List of analyses to perform:
+
+## Flood intensity
+# - NFIP claim rate
+# - Evidence of direct exposure
+# - Repetitive / non-repetitive
+
+## Building physical attributes 
+# - Year built
+# - Number of stories
+# - Flood zone
+
+## Local housing market attributes
+# - Rent-to-income ratios
+# - Share of renters vs. owners
+# - Population density
+
+## Loan financial attributes
+# - UW LTV
+# - UW DSCR
+# - Vintage (pre/post GFC)
+
+## For office/retail:
+# - WA Lease Maturity
+
+### *** AGENCY MULTIFAMILY / OCCUPANCY *** ###
+
+# Load data
+scenario <- "base_case"
+proptype <- "GSE-MF"
+outcome <- "occ"
+data_folder <- file.path(pwd,glue("fitted_models/{scenario}/{proptype}"))
+data <- readRDS(file.path(data_folder,glue("{proptype}_data.rds")))
+res <- readRDS(file.path(data_folder,glue("{proptype}_{outcome}_did.rds")))
 imputed.po.est <- res$imputed.po.est
 imputed.po.rep <- res$imputed.po.rep
 
-# Merge data
-imputed.po.est <- left_join(imputed.po.est,floodzone,by="id")
-imputed.po.rep <- left_join(imputed.po.rep,floodzone,by="id")
+# Attach data on property attributes
+imputed.po.est <- left_join(imputed.po.est,hte_attributes,by=c("id","t"))
+imputed.po.rep <- left_join(imputed.po.rep,hte_attributes,by=c("id","t"))
 
-# Calculate conditional treatment effects
-catt.est <- catt_categorical(imputed.po.est,
-                             imputed.po.rep,
-                             outcome="Y_delta",
-                             covariate="floodzone")
-
-
-### *** CATT on occupancy given flood intensity *** ###
-
-# Get data on flood treatment intensity
-flood_intensity <- panel_data[c("loanid","year","treatment_intensity")] %>% rename(id=loanid,g=year)
-
-# Get imputed potential outcomes
-res <- occ_res
-imputed.po.est <- res$imputed.po.est
-imputed.po.rep <- res$imputed.po.rep
-
-# Get year of flood exposure
+# Attach data on flood treatment intensity
+flood_intensity <- data[,c("loanid","year","treatment_intensity")] %>% rename(id=loanid,g=year)
 imputed.po.est$g <- imputed.po.est$t - imputed.po.est$r
 imputed.po.rep$g <- imputed.po.rep$t - imputed.po.rep$r
-
-# Merge with flood intensity data
 imputed.po.est <- left_join(imputed.po.est,flood_intensity,by=c("id","g"))
 imputed.po.rep <- left_join(imputed.po.rep,flood_intensity,by=c("id","g"))
 
-# Calculate conditional treatment effects
-catt.est <- catt_continuous(imputed.po.est,
-                            imputed.po.rep,
-                            outcome="Y_delta",
-                            covariate="treatment_intensity",
-                            included_periods=c(0),
-                            ticks=seq(0.1,0.5,by=0.01))
+# Attach data on evidence of direct physical damage
+imputed.po.est <- left_join(imputed.po.est,hte_direct_damage,by=c("id","g"))
+imputed.po.rep <- left_join(imputed.po.rep,hte_direct_damage,by=c("id","g"))
 
-plot_catt_continuous(catt.est,xlabel="Flood Intensity")
+# Attach data on repetitive treatment
+repeat_treatment <- data[,c("loanid","year","under_repeat_treatment")] %>% rename(id=loanid,t=year)
+imputed.po.est <- left_join(imputed.po.est,repeat_treatment,by=c("id","t"))
+imputed.po.rep <- left_join(imputed.po.rep,repeat_treatment,by=c("id","t"))
 
-### *** CATT on occupancy given year built *** ###
+## --- FLOOD TREATMENT INTENSITY --- ##
 
-# Get data on year built
-year_built <- panel_data[c("loanid","propyear")] %>% rename(id=loanid)
-year_built$propyear <- pmax(year_built$propyear,1950) # Clip at 1950
-year_built <- year_built %>% distinct()
+## CATT by flood intensity
+catt_by_flood_intensity <- catt_continuous(imputed.po.est,
+                                           imputed.po.rep,
+                                           outcome="Y_delta",
+                                           covariate="treatment_intensity",
+                                           included_periods=c(0),
+                                           ticks=seq(0.1,0.5,by=0.01))
 
-# Get imputed potential outcomes
-res <- occ_res
+plot_catt_continuous(catt_by_flood_intensity,xlabel="NFIP claim rate")
+write_parquet(catt_by_flood_intensity, sink=file.path(outfolder,glue("{proptype}_{outcome}_catt_by_flood_intensity.parquet")))
+
+## CATT by repeat treatment
+catt_by_repeat_treatment <- catt_categorical(imputed.po.est,
+                                             imputed.po.rep,
+                                             outcome="Y_delta",
+                                             covariate="under_repeat_treatment")
+
+write_parquet(catt_by_repeat_treatment, sink=file.path(outfolder,glue("{proptype}_{outcome}_catt_by_repeat_treatment.parquet")))
+
+
+## CATT by external evidence of direct damage
+catt_by_direct_damage <- catt_categorical(imputed.po.est,
+                                          imputed.po.rep,
+                                          outcome="Y_delta",
+                                          covariate="any_assessed_damage")
+
+write_parquet(catt_by_direct_damage, sink=file.path(outfolder,glue("{proptype}_{outcome}_catt_by_direct_damage.parquet")))
+
+## --- PROPERTY STRUCTURAL ATTRIBUTES --- ##
+
+## CATT by number of units
+catt_by_num_units <- catt_continuous(imputed.po.est,
+                                      imputed.po.rep,
+                                      outcome="Y_delta",
+                                      covariate="units",
+                                      included_periods=c(0),
+                                      ticks=seq(0,300,by=5))
+
+plot_catt_continuous(catt_by_num_units,xlabel="Number of units")
+write_parquet(catt_by_num_units, sink=file.path(outfolder,glue("{proptype}_{outcome}_catt_by_num_units.parquet")))
+
+## CATT by structure floodplain share
+catt_by_floodplain_share <- catt_continuous(imputed.po.est,
+                                            imputed.po.rep,
+                                            outcome="Y_delta",
+                                            covariate="structure_floodplain_share",
+                                            included_periods=c(0),
+                                            ticks=seq(0,1,by=0.01))
+
+plot_catt_continuous(catt_by_floodplain_share,xlabel="Share of buildings inside floodplains")
+write_parquet(catt_by_floodplain_share, sink=file.path(outfolder,glue("{proptype}_{outcome}_catt_by_floodplain_share.parquet")))
+
+## CATT by number of stories
+catt_by_num_stories <- catt_continuous(imputed.po.est,
+                                       imputed.po.rep,
+                                       outcome="Y_delta",
+                                       covariate="implied_num_floors_units",
+                                       included_periods=c(0),
+                                       ticks=seq(0,10,by=0.1))
+
+plot_catt_continuous(catt_by_num_stories,xlabel="Number of stories")
+write_parquet(catt_by_num_stories, sink=file.path(outfolder,glue("{proptype}_{outcome}_catt_by_num_stories.parquet")))
+
+
+## CATT by flood zone
+catt_by_floodzone <- catt_categorical(imputed.po.est,
+                                      imputed.po.rep,
+                                      outcome="Y_delta",
+                                      covariate="floodzone")
+
+write_parquet(catt_by_floodzone, sink=file.path(outfolder,glue("{proptype}_{outcome}_catt_by_floodzone.parquet")))
+
+## --- HOUSING MARKET ATTRIBUTES --- ##
+
+## CATT by rent to income ratio
+catt_by_rent_to_income <- catt_continuous(imputed.po.est,
+                                          imputed.po.rep,
+                                          outcome="Y_delta",
+                                          covariate="median_rent_to_income",
+                                          included_periods=c(0),
+                                          ticks=seq(25,35,by=0.1))
+
+plot_catt_continuous(catt_by_rent_to_income,xlabel="Median rent as a percentage of household income")
+write_parquet(catt_by_rent_to_income, sink=file.path(outfolder,glue("{proptype}_{outcome}_catt_by_rent_to_income.parquet")))
+
+
+## CATT by renter share
+catt_by_renter_share <- catt_continuous(imputed.po.est,
+                                          imputed.po.rep,
+                                          outcome="Y_delta",
+                                          covariate="share_renter_occupied",
+                                          included_periods=c(0),
+                                          ticks=seq(0.2,0.5,by=0.01))
+
+plot_catt_continuous(catt_by_renter_share,xlabel="Share of renter-occupied housing units")
+write_parquet(catt_by_renter_share, sink=file.path(outfolder,glue("{proptype}_{outcome}_catt_by_renter_share.parquet")))
+
+## CATT by population density
+catt_by_population_density <- catt_continuous(imputed.po.est,
+                                              imputed.po.rep,
+                                              outcome="Y_delta",
+                                              covariate="population_per_km2",
+                                              included_periods=c(0),
+                                              ticks=seq(100,10000,by=5))
+
+plot_catt_continuous(catt_by_population_density,xlabel="Population density [people/km2]")
+write_parquet(catt_by_population_density, sink=file.path(outfolder,glue("{proptype}_{outcome}_catt_by_population_density.parquet")))
+
+
+### *** NON-AGENCY MULTIFAMILY / DELINQUENCY *** ###
+
+# Load data
+scenario <- "surv_base_case"
+proptype <- "MF"
+outcome <- "D60"
+data_folder <- file.path(pwd,glue("fitted_models/{scenario}/{proptype}"))
+data <- readRDS(file.path(data_folder,glue("{proptype}_data.rds")))
+res <- readRDS(file.path(data_folder,glue("{proptype}_{outcome}_survival.rds")))
 imputed.po.est <- res$imputed.po.est
 imputed.po.rep <- res$imputed.po.rep
 
-# Merge data
-imputed.po.est <- left_join(imputed.po.est,year_built,by="id")
-imputed.po.rep <- left_join(imputed.po.rep,year_built,by="id")
+# Attach data on property attributes
+imputed.po.est <- left_join(imputed.po.est,hte_attributes,by=c("id","t"))
+imputed.po.rep <- left_join(imputed.po.rep,hte_attributes,by=c("id","t"))
 
-# Calculate conditional treatment effects
-catt.est <- catt_continuous(imputed.po.est,
-                            imputed.po.rep,
-                            outcome="Y_delta",
-                            covariate="propyear",
-                            included_periods=c(0),
-                            ticks=seq(1950,2020,by=1))
+# Attach data on flood treatment intensity
+flood_intensity <- data[,c("loanid","year","treatment_intensity")] %>% rename(id=loanid,g=year)
+imputed.po.est$g <- imputed.po.est$t - imputed.po.est$r
+imputed.po.rep$g <- imputed.po.rep$t - imputed.po.rep$r
+imputed.po.est <- left_join(imputed.po.est,flood_intensity,by=c("id","g"))
+imputed.po.rep <- left_join(imputed.po.rep,flood_intensity,by=c("id","g"))
 
-plot_catt_continuous(catt.est,xlabel="Year Built")
+# Attach data on evidence of direct physical damage
+imputed.po.est <- left_join(imputed.po.est,hte_direct_damage,by=c("id","g"))
+imputed.po.rep <- left_join(imputed.po.rep,hte_direct_damage,by=c("id","g"))
 
-### *** CATT on occupancy given floodplain building share *** ###
+# Attach data on repetitive treatment
+repeat_treatment <- data[,c("loanid","year","under_repeat_treatment")] %>% rename(id=loanid,t=year)
+imputed.po.est <- left_join(imputed.po.est,repeat_treatment,by=c("id","t"))
+imputed.po.rep <- left_join(imputed.po.rep,repeat_treatment,by=c("id","t"))
 
-# Get data on year built
-floodplain_share <- panel_data[c("loanid","structure_floodplain_share")] %>% rename(id=loanid)
-floodplain_share <- floodplain_share %>% distinct()
+## CATT by underwritten LTV
+catt_by_LTV <- catt_continuous(imputed.po.est,
+                               imputed.po.rep,
+                               outcome="F_delta",
+                               covariate="securltv.x",
+                               included_periods=c(0),
+                               ticks=seq(50,80,by=0.5))
 
-# Get imputed potential outcomes
-res <- occ_res
-imputed.po.est <- res$imputed.po.est
-imputed.po.rep <- res$imputed.po.rep
+plot_catt_continuous(catt_by_LTV,xlabel="Securitization LTV")
+write_parquet(catt_by_LTV, sink=file.path(outfolder,glue("{proptype}_{outcome}_catt_by_LTV.parquet")))
 
-# Merge data
-imputed.po.est <- left_join(imputed.po.est,floodplain_share,by="id")
-imputed.po.rep <- left_join(imputed.po.rep,floodplain_share,by="id")
 
-# Calculate conditional treatment effects
-catt.est <- catt_continuous(imputed.po.est,
-                           imputed.po.rep,
-                           outcome="Y_delta",
-                           covariate="structure_floodplain_share",
-                           included_periods=c(0),
-                           ticks=seq(0.0,1.0,by=0.01))
+## CATT by underwritten DSCR
+catt_by_DSCR <- catt_continuous(imputed.po.est,
+                                imputed.po.rep,
+                                outcome="F_delta",
+                                covariate="securdscr.x",
+                                included_periods=c(0),
+                                ticks=seq(1.1,2.5,by=0.01))
 
-plot_catt_continuous(catt.est,xlabel="Share of floodplain structures")
+plot_catt_continuous(catt_by_DSCR,xlabel="Securitization DSCR")
+write_parquet(catt_by_DSCR, sink=file.path(outfolder,glue("{proptype}_{outcome}_catt_by_DSCR.parquet")))
 
-### *** CATT on occupancy given number of units *** ###
+## CATT by vintage
+catt_by_vintage <- catt_continuous(imputed.po.est,
+                                   imputed.po.rep,
+                                   outcome="F_obs",
+                                   covariate="vintage",
+                                   included_periods=c(0),
+                                   ticks=seq(1998,2015,by=0.25))
 
-# Get data on year built
-numunits <- panel_data[c("loanid","units")] %>% rename(id=loanid)
-numunits <- numunits %>% distinct()
-
-# Get imputed potential outcomes
-res <- occ_res
-imputed.po.est <- res$imputed.po.est
-imputed.po.rep <- res$imputed.po.rep
-
-# Merge data
-imputed.po.est <- left_join(imputed.po.est,numunits,by="id")
-imputed.po.rep <- left_join(imputed.po.rep,numunits,by="id")
-
-# Calculate conditional treatment effects
-catt.est <- catt_continuous(imputed.po.est,
-                            imputed.po.rep,
-                            outcome="Y_delta",
-                            covariate="units",
-                            included_periods=c(0),
-                            ticks=seq(1,300,by=5))
-
-plot_catt_continuous(catt.est,xlabel="Number of units")
+plot_catt_continuous(catt_by_vintage,xlabel="Vintage")
+write_parquet(catt_by_vintage, sink=file.path(outfolder,glue("{proptype}_{outcome}_catt_by_vintage.parquet")))
