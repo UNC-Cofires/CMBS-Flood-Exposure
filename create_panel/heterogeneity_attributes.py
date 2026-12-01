@@ -141,6 +141,38 @@ fema['FEMA_assessed_damage'] = fema['FEMA_assessed_damage'].astype('int64[pyarro
 fema = pd.merge(buildings[['loanid','BUILD_ID']],fema,on='BUILD_ID',how='inner')
 fema = fema.groupby(['loanid','year']).agg({'FEMA_assessed_damage':'max'}).reset_index()
 
+## Red Cross Hurricane Helene Windshield Survey
+
+red_cross = pd.read_csv(config['paths']['red_cross_windshield_survey'],usecols=['observation_id','x','y','classification_x','flood_insurance'])
+
+# Get observations with at least minor damage 
+red_cross = red_cross[red_cross['classification_x'].isin(['Minor','Major','Destroyed'])]
+
+# Get observations classified as having flood-related damage
+red_cross = red_cross[red_cross['flood_insurance']==1]
+
+# Specify year
+red_cross['year'] = 2024
+
+# Create GeoDataFrame
+red_cross = gpd.GeoDataFrame(data=red_cross,
+                             geometry=gpd.points_from_xy(red_cross['x'],
+                                                         red_cross['y'],
+                                                         crs=crs))
+# Convert to projected CRS
+red_cross = red_cross.to_crs(config['gis_params']['conus_projected_crs'])
+
+# Spatially join damage assessment points to building footprints within 30m distance cutoff
+cutoff = 30
+red_cross = gpd.sjoin_nearest(red_cross,conus_buildings,how='inner',max_distance=cutoff)
+red_cross = red_cross[['year','BUILD_ID']]
+red_cross['RC_assessed_damage'] = 1
+red_cross['RC_assessed_damage'] = red_cross['RC_assessed_damage'].astype('int64[pyarrow]')
+
+# Aggregate by loanid
+red_cross = pd.merge(buildings[['loanid','BUILD_ID']],red_cross,on='BUILD_ID',how='inner')
+red_cross = red_cross.groupby(['loanid','year']).agg({'RC_assessed_damage':'max'}).reset_index()
+
 ## Google Groundsource
 
 groundsource = gpd.read_parquet(config['paths']['google_groundsource'])
@@ -159,9 +191,10 @@ groundsource = groundsource.groupby(['loanid','year']).agg({'groundsource_assess
 ## Combine data sources
 hte_direct_damage = pd.merge(hte_direct_damage,fldex,on=['loanid','year'],how='left').fillna(0)
 hte_direct_damage = pd.merge(hte_direct_damage,fema,on=['loanid','year'],how='left').fillna(0)
+hte_direct_damage = pd.merge(hte_direct_damage,red_cross,on=['loanid','year'],how='left').fillna(0)
 hte_direct_damage = pd.merge(hte_direct_damage,groundsource,on=['loanid','year'],how='left').fillna(0)
 hte_direct_damage = hte_direct_damage.rename(columns={'NC_FLDEX':'FLDEX_assessed_damage'})
-hte_direct_damage['any_assessed_damage'] = (hte_direct_damage[['FLDEX_assessed_damage','FEMA_assessed_damage','groundsource_assessed_damage']].sum(axis=1) > 0).astype('int64[pyarrow]')
+hte_direct_damage['any_assessed_damage'] = (hte_direct_damage[['FLDEX_assessed_damage','FEMA_assessed_damage','RC_assessed_damage','groundsource_assessed_damage']].sum(axis=1) > 0).astype('int64[pyarrow]')
 
 ### *** LOCAL HOUSING MARKET CHARACTERISTICS *** ###
 
