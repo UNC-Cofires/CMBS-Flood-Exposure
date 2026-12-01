@@ -98,8 +98,6 @@ hte_attributes$units <- pmin(hte_attributes$units,500)
 # Clip population density at 20,000/km2
 hte_attributes$population_per_km2 <- pmin(hte_attributes$population_per_km2,20000)
 
-# Clip population density at 20,000/km2
-hte_attributes$population_per_km2 <- pmin(hte_attributes$population_per_km2,20000)
 
 ### *** ANALYZE HETEROGENEITY IN TREATMENT EFFECTS *** ###
 
@@ -225,6 +223,16 @@ catt_by_num_stories <- catt_continuous(imputed.po.est,
 plot_catt_continuous(catt_by_num_stories,xlabel="Number of stories")
 write_parquet(catt_by_num_stories, sink=file.path(outfolder,glue("{proptype}_{outcome}_catt_by_num_stories.parquet")))
 
+## CATT by number of stories
+catt_by_year_built <- catt_continuous(imputed.po.est,
+                                       imputed.po.rep,
+                                       outcome="Y_delta",
+                                       covariate="propyear",
+                                       included_periods=c(0),
+                                       ticks=seq(1950,2020,by=1))
+
+plot_catt_continuous(catt_by_year_built,xlabel="Year built")
+write_parquet(catt_by_year_built, sink=file.path(outfolder,glue("{proptype}_{outcome}_catt_by_year_built.parquet")))
 
 ## CATT by flood zone
 catt_by_floodzone <- catt_categorical(imputed.po.est,
