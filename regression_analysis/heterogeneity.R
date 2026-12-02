@@ -158,6 +158,9 @@ repeat_treatment <- data[,c("loanid","year","under_repeat_treatment")] %>% renam
 imputed.po.est <- left_join(imputed.po.est,repeat_treatment,by=c("id","t"))
 imputed.po.rep <- left_join(imputed.po.rep,repeat_treatment,by=c("id","t"))
 
+write_parquet(imputed.po.est, sink=file.path(outfolder,glue("{proptype}_{outcome}_imputed_po_with_hte_attributes.parquet")))
+
+
 ## --- FLOOD TREATMENT INTENSITY --- ##
 
 ## CATT by flood intensity
@@ -185,7 +188,7 @@ catt_by_direct_damage <- catt_categorical(imputed.po.est,
                                           imputed.po.rep,
                                           outcome="Y_delta",
                                           covariate="any_assessed_damage")
-
+# Save data
 write_parquet(catt_by_direct_damage, sink=file.path(outfolder,glue("{proptype}_{outcome}_catt_by_direct_damage.parquet")))
 
 ## --- PROPERTY STRUCTURAL ATTRIBUTES --- ##
@@ -310,6 +313,11 @@ imputed.po.rep <- left_join(imputed.po.rep,hte_direct_damage,by=c("id","g"))
 repeat_treatment <- data[,c("loanid","year","under_repeat_treatment")] %>% rename(id=loanid,t=year)
 imputed.po.est <- left_join(imputed.po.est,repeat_treatment,by=c("id","t"))
 imputed.po.rep <- left_join(imputed.po.rep,repeat_treatment,by=c("id","t"))
+
+# Save data
+write_parquet(imputed.po.est, sink=file.path(outfolder,glue("{proptype}_{outcome}_imputed_po_with_hte_attributes.parquet")))
+
+## --- MORTGAGE CREDIT QUALITY --- ##
 
 ## CATT by underwritten LTV
 catt_by_LTV <- catt_continuous(imputed.po.est,
