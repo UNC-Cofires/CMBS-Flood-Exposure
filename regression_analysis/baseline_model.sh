@@ -26,7 +26,8 @@ NBOOTS=200
 Rscript baseline_model.R \
 --name "base_case" \
 --treatment_scenario "zipcode_base_case" \
---floodzones "FEMA_100y_floodplain,FEMA_500y_floodplain" \
+--att_strata "floodzone" \
+--fixed_effects "loanid,region_time,floodzone_time" \
 --proptype $PROPTYPE \
 --nboots $NBOOTS
 
@@ -38,7 +39,8 @@ Rscript baseline_model.R \
 --event_time "time_since_placebo_event" \
 --filter_var "under_treatment" \
 --filter_val 0 \
---floodzones "FEMA_100y_floodplain,FEMA_500y_floodplain" \
+--att_strata "floodzone" \
+--fixed_effects "loanid,region_time,floodzone_time" \
 --proptype $PROPTYPE \
 --nboots $NBOOTS
 
@@ -52,7 +54,8 @@ Rscript baseline_model.R \
 --event_time "time_since_carryover_event" \
 --filter_var "under_treatment" \
 --filter_val 0 \
---floodzones "FEMA_100y_floodplain,FEMA_500y_floodplain" \
+--att_strata "floodzone" \
+--fixed_effects "loanid,region_time,floodzone_time" \
 --proptype $PROPTYPE \
 --nboots $NBOOTS
 
@@ -66,7 +69,8 @@ Rscript baseline_model.R \
 --event_time "time_since_spillover_event" \
 --filter_var "under_treatment" \
 --filter_val 0 \
---floodzones "FEMA_100y_floodplain,FEMA_500y_floodplain" \
+--att_strata "floodzone" \
+--fixed_effects "loanid,region_time,floodzone_time" \
 --proptype $PROPTYPE \
 --nboots $NBOOTS
 

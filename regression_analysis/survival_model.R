@@ -88,7 +88,9 @@ option_list <- list(
   make_option("--treatment_variable", type = "character", default = "under_treatment"),
   make_option("--treatment_event", type = "character", default = "treatment_event"),
   make_option("--event_time", type = "character", default = "time_since_treatment_event"),
-  make_option("--floodzones", type = "character", default = "FEMA_100y_floodplain,FEMA_500y_floodplain"),
+  make_option("--floodzones", type = "character", default = "FEMA_100y_floodplain,FEMA_500y_floodplain,outside_FEMA_floodplains"),
+  make_option("--att_strata", type = "character", default = "floodzone"),
+  make_option("--covariates", type = "character", default = "securltv,securdscr,floodzone"),
   make_option("--filter_var", type = "character", default = NULL),
   make_option("--filter_op", type = "character", default = "eq"),
   make_option("--filter_val", type = "character", default = NULL),
@@ -97,6 +99,14 @@ option_list <- list(
 )
 
 params <- parse_args(OptionParser(option_list = option_list))
+
+# Convert comma-separated values to arrays
+params$floodzones <- I(strsplit(params$floodzones,",")[[1]])
+params$att_strata <- I(strsplit(params$att_strata,",")[[1]])
+
+if (!is.null(params$covariates)){
+  params$covariates <- I(strsplit(params$covariates,",")[[1]])
+}
 
 # Create folder for output
 outfolder <- file.path(pwd,glue("fitted_models/{params$name}/{params$proptype}"))
@@ -140,11 +150,17 @@ panel_data <- panel_data[complete.cases(panel_data[,c("vintage","loan_term","vin
 # (2) Have >1 year left on the loan term
 panel_data$vol_prepay <- as.integer((panel_data$zero_balance_flag==1)&(panel_data$D60 == 0)&(panel_data$remainingterm > 1))
 
+### *** CAST FLOODZONE VARIABLE AS FACTOR *** ###
+
+panel_data$floodzone <- factor(panel_data$floodzone,
+                               levels=c("outside_FEMA_floodplains",
+                                        "FEMA_100y_floodplain",
+                                        "FEMA_500y_floodplain"))
+
 ### *** FILTER AND SUBSET DATA *** ###
 
 # Flood zone
-included_floodzones <- strsplit(params$floodzones,",")[[1]]
-floodzone_mask <- (panel_data$floodzone %in% included_floodzones)
+floodzone_mask <- (panel_data$floodzone %in% params$floodzones)
 panel_data <- panel_data[floodzone_mask,]
 
 # Property type
@@ -177,7 +193,8 @@ D60_res <- cif_counterfactual_imputation(panel_data,
                                          under_treatment_col=params$treatment_variable,
                                          target_outcome="D60",
                                          competing_outcomes=c("zero_balance_flag","defeased_released_flag"),
-                                         covariates=c("securltv","securdscr"),
+                                         covariates=params$covariates,
+                                         att_strata=params$att_strata,
                                          cluster_var=geog_unit,
                                          nboot=params$nboots)
 
@@ -190,7 +207,8 @@ modification_res <- cif_counterfactual_imputation(panel_data,
                                                   under_treatment_col=params$treatment_variable,
                                                   target_outcome="modification_flag",
                                                   competing_outcomes=c("zero_balance_flag","defeased_released_flag"),
-                                                  covariates=c("securltv","securdscr"),
+                                                  covariates=params$covariates,
+                                                  att_strata=params$att_strata,
                                                   cluster_var=geog_unit,
                                                   nboot=params$nboots)
 
@@ -203,7 +221,8 @@ zero_balance_res <- cif_counterfactual_imputation(panel_data,
                                                   under_treatment_col=params$treatment_variable,
                                                   target_outcome="zero_balance_flag",
                                                   competing_outcomes=c("defeased_released_flag"),
-                                                  covariates=c("securltv","securdscr"),
+                                                  covariates=params$covariates,
+                                                  att_strata=params$att_strata,
                                                   cluster_var=geog_unit,
                                                   nboot=params$nboots)
 
@@ -216,7 +235,8 @@ vol_prepay_res <- cif_counterfactual_imputation(panel_data,
                                                 under_treatment_col=params$treatment_variable,
                                                 target_outcome="vol_prepay",
                                                 competing_outcomes=c("zero_balance_flag","defeased_released_flag"),
-                                                covariates=c("securltv","securdscr"),
+                                                covariates=params$covariates,
+                                                att_strata=params$att_strata,
                                                 cluster_var=geog_unit,
                                                 nboot=params$nboots)
 
@@ -229,7 +249,8 @@ defeasance_res <- cif_counterfactual_imputation(panel_data,
                                                 under_treatment_col=params$treatment_variable,
                                                 target_outcome="defeased_released_flag",
                                                 competing_outcomes=c("zero_balance_flag"),
-                                                covariates=c("securltv","securdscr"),
+                                                covariates=params$covariates,
+                                                att_strata=params$att_strata,
                                                 cluster_var=geog_unit,
                                                 nboot=params$nboots)
 

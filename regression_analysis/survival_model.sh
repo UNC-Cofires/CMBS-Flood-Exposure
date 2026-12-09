@@ -39,7 +39,7 @@ Rscript survival_model.R \
 --event_time "time_since_placebo_event" \
 --filter_var "under_treatment" \
 --filter_val 0 \
---floodzones "FEMA_100y_floodplain,FEMA_500y_floodplain" \
+--att_strata "floodzone" \
 --proptype $PROPTYPE \
 --nboots $NBOOTS
 
@@ -54,7 +54,7 @@ Rscript survival_model.R \
 --event_time "time_since_carryover_event" \
 --filter_var "under_treatment" \
 --filter_val 0 \
---floodzones "FEMA_100y_floodplain,FEMA_500y_floodplain" \
+--att_strata "floodzone" \
 --proptype $PROPTYPE \
 --nboots $NBOOTS
 
@@ -69,7 +69,7 @@ Rscript survival_model.R \
 --event_time "time_since_spillover_event" \
 --filter_var "under_treatment" \
 --filter_val 0 \
---floodzones "FEMA_100y_floodplain,FEMA_500y_floodplain" \
+--att_strata "floodzone" \
 --proptype $PROPTYPE \
 --nboots $NBOOTS
 

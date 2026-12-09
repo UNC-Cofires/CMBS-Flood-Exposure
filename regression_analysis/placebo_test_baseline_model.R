@@ -55,20 +55,21 @@ missing_noi_res <- readRDS(file.path(fitted_dir,glue("{params$proptype}_missing_
 placebo_test_results <- list()
 
 # Conduct in-time placebo tests for each outcome
-placebo_test_results$D60 <- in_time_placebo_test(D60_res, panel_data, params$cluster_var)
-placebo_test_results$occ <- in_time_placebo_test(occ_res, panel_data, params$cluster_var)
-placebo_test_results$noi <- in_time_placebo_test(noi_res, panel_data, params$cluster_var)
-placebo_test_results$rev <- in_time_placebo_test(rev_res, panel_data, params$cluster_var)
-placebo_test_results$exp <- in_time_placebo_test(exp_res, panel_data, params$cluster_var)
-placebo_test_results$dscr_below_one <- in_time_placebo_test(dscr_below_one_res, panel_data, params$cluster_var)
-placebo_test_results$missing_noi <- in_time_placebo_test(missing_noi_res, panel_data, params$cluster_var)
+placebo_test_results$D60 <- grouped_placebo_test(D60_res,panel_data,params$cluster_var,params$att_strata)
+placebo_test_results$occ <- grouped_placebo_test(occ_res,panel_data,params$cluster_var,params$att_strata)
+placebo_test_results$noi <- grouped_placebo_test(noi_res,panel_data,params$cluster_var,params$att_strata)
+placebo_test_results$rev <- grouped_placebo_test(rev_res,panel_data,params$cluster_var,params$att_strata)
+placebo_test_results$exp <- grouped_placebo_test(exp_res,panel_data,params$cluster_var,params$att_strata)
+placebo_test_results$dscr_below_one <- grouped_placebo_test(dscr_below_one_res,panel_data,params$cluster_var,params$att_strata)
+placebo_test_results$missing_noi <- grouped_placebo_test(missing_noi_res,panel_data,params$cluster_var,params$att_strata)
+
+# Concatenate results
+placebo_test_results <- bind_rows(placebo_test_results,.id="outcome")
 
 ### *** SAVE RESULTS *** ###
 
-write(
-  toJSON(placebo_test_results, pretty = TRUE, auto_unbox = TRUE),
-  file.path(fitted_dir, "placebo_test_in_time.json")
-)
+outname <- file.path(fitted_dir, "placebo_test_in_time.parquet")
+write_parquet(placebo_test_results,outname)
 
 
 

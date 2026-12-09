@@ -87,7 +87,10 @@ option_list <- list(
   make_option("--treatment_scenario", type = "character", default = "zipcode_base_case"),
   make_option("--treatment_variable", type = "character", default = "under_treatment"),
   make_option("--event_time", type = "character", default = "time_since_treatment_event"),
-  make_option("--floodzones", type = "character", default = "FEMA_100y_floodplain,FEMA_500y_floodplain"),
+  make_option("--floodzones", type = "character", default = "FEMA_100y_floodplain,FEMA_500y_floodplain,outside_FEMA_floodplains"),
+  make_option("--att_strata", type = "character", default = "floodzone"),
+  make_option("--fixed_effects", type = "character", default = "loanid,region_time,floodzone_time"),
+  make_option("--covariates", type = "character", default = NULL),
   make_option("--filter_var", type = "character", default = NULL),
   make_option("--filter_op", type = "character", default = "eq"),
   make_option("--filter_val", type = "character", default = NULL),
@@ -96,6 +99,15 @@ option_list <- list(
 )
 
 params <- parse_args(OptionParser(option_list = option_list))
+
+# Convert comma-separated values to arrays
+params$floodzones <- I(strsplit(params$floodzones,",")[[1]])
+params$att_strata <- I(strsplit(params$att_strata,",")[[1]])
+params$fixed_effects <- I(strsplit(params$fixed_effects,",")[[1]])
+
+if (!is.null(params$covariates)){
+  params$covariates <- I(strsplit(params$covariates,",")[[1]])
+}
 
 # Create folder for output
 outfolder <- file.path(pwd,glue("fitted_models/{params$name}/{params$proptype}"))
@@ -154,16 +166,18 @@ available_year_mask <- (panel_data$year > first_year) & (panel_data$year < last_
 missing_noi_mask <- (available_year_mask) & (is.na(panel_data$noi))
 panel_data$missing_noi <- as.integer(missing_noi_mask)
 
-### *** STRATIFY TIME FIXED EFFECTS BY METRO *** ###
+### *** CREATE ADDITIONAL FIXED EFFECTS *** ###
 
 # Region x Time
 panel_data$region_time <- interaction(panel_data$cbsa_title, panel_data$year)
 
+# Floodzone x Time
+panel_data$floodzone_time <- interaction(panel_data$floodzone, panel_data$year)
+
 ### *** FILTER AND SUBSET DATA *** ###
 
 # Flood zone
-included_floodzones <- strsplit(params$floodzones,",")[[1]]
-floodzone_mask <- (panel_data$floodzone %in% included_floodzones)
+floodzone_mask <- (panel_data$floodzone %in% params$floodzones)
 panel_data <- panel_data[floodzone_mask,]
 
 # Property type
@@ -187,6 +201,20 @@ write(
 
 ### *** FIT MODELS *** ###
 
+occ_res <- did_counterfactual_imputation(panel_data,
+                                         outcome_col="occ",
+                                         id_col="loanid",
+                                         time_col="year",
+                                         event_time_col=params$event_time,
+                                         under_treatment_col=params$treatment_variable,
+                                         covariates=params$covariates,
+                                         fixed_effects=params$fixed_effects,
+                                         att_strata=params$att_strata,
+                                         cluster_var=geog_unit,
+                                         nboot=params$nboots)
+
+save_result_as_parquet(occ_res,outfolder,params$proptype,"occ")
+
 ## 60+ days delinquent
 D60_res <- did_counterfactual_imputation(panel_data,
                                          outcome_col="D60",
@@ -194,7 +222,9 @@ D60_res <- did_counterfactual_imputation(panel_data,
                                          time_col="year",
                                          event_time_col=params$event_time,
                                          under_treatment_col=params$treatment_variable,
-                                         time_fe_col="region_time",
+                                         covariates=params$covariates,
+                                         fixed_effects=params$fixed_effects,
+                                         att_strata=params$att_strata,
                                          cluster_var=geog_unit,
                                          nboot=params$nboots)
 
@@ -207,7 +237,9 @@ occ_res <- did_counterfactual_imputation(panel_data,
                                          time_col="year",
                                          event_time_col=params$event_time,
                                          under_treatment_col=params$treatment_variable,
-                                         time_fe_col="region_time",
+                                         covariates=params$covariates,
+                                         fixed_effects=params$fixed_effects,
+                                         att_strata=params$att_strata,
                                          cluster_var=geog_unit,
                                          nboot=params$nboots)
 
@@ -220,7 +252,9 @@ noi_res <- did_counterfactual_imputation(panel_data,
                                          time_col="year",
                                          event_time_col=params$event_time,
                                          under_treatment_col=params$treatment_variable,
-                                         time_fe_col="region_time",
+                                         covariates=params$covariates,
+                                         fixed_effects=params$fixed_effects,
+                                         att_strata=params$att_strata,
                                          cluster_var=geog_unit,
                                          nboot=params$nboots)
 
@@ -233,7 +267,9 @@ rev_res <- did_counterfactual_imputation(panel_data,
                                          time_col="year",
                                          event_time_col=params$event_time,
                                          under_treatment_col=params$treatment_variable,
-                                         time_fe_col="region_time",
+                                         covariates=params$covariates,
+                                         fixed_effects=params$fixed_effects,
+                                         att_strata=params$att_strata,
                                          cluster_var=geog_unit,
                                          nboot=params$nboots)
 
@@ -246,7 +282,9 @@ exp_res <- did_counterfactual_imputation(panel_data,
                                          time_col="year",
                                          event_time_col=params$event_time,
                                          under_treatment_col=params$treatment_variable,
-                                         time_fe_col="region_time",
+                                         covariates=params$covariates,
+                                         fixed_effects=params$fixed_effects,
+                                         att_strata=params$att_strata,
                                          cluster_var=geog_unit,
                                          nboot=params$nboots)
 
@@ -259,7 +297,9 @@ dscr_below_one_res <- did_counterfactual_imputation(panel_data,
                                                     time_col="year",
                                                     event_time_col=params$event_time,
                                                     under_treatment_col=params$treatment_variable,
-                                                    time_fe_col="region_time",
+                                                    covariates=params$covariates,
+                                                    fixed_effects=params$fixed_effects,
+                                                    att_strata=params$att_strata,
                                                     cluster_var=geog_unit,
                                                     nboot=params$nboots)
 
@@ -272,10 +312,10 @@ missing_noi_res <- did_counterfactual_imputation(panel_data,
                                                  time_col="year",
                                                  event_time_col=params$event_time,
                                                  under_treatment_col=params$treatment_variable,
-                                                 time_fe_col="region_time",
+                                                 covariates=params$covariates,
+                                                 fixed_effects=params$fixed_effects,
+                                                 att_strata=params$att_strata,
                                                  cluster_var=geog_unit,
                                                  nboot=params$nboots)
 
 save_result_as_parquet(missing_noi_res,outfolder,params$proptype,"missing_noi")
-
-

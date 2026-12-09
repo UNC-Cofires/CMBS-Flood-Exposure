@@ -53,15 +53,16 @@ defeasance_res <- readRDS(file.path(fitted_dir,glue("{params$proptype}_defeasanc
 placebo_test_results <- list()
 
 # Conduct in-time placebo tests for each outcome
-placebo_test_results$D60 <- in_time_placebo_test(D60_res, panel_data, params$cluster_var)
-placebo_test_results$modification <- in_time_placebo_test(modification_res, panel_data, params$cluster_var)
-placebo_test_results$vol_prepay <- in_time_placebo_test(vol_prepay_res, panel_data, params$cluster_var)
-placebo_test_results$zero_balance <- in_time_placebo_test(zero_balance_res, panel_data, params$cluster_var)
-placebo_test_results$defeasance <- in_time_placebo_test(defeasance_res, panel_data, params$cluster_var)
+placebo_test_results$D60 <- grouped_placebo_test(D60_res,panel_data,params$cluster_var,params$att_strata)
+placebo_test_results$modification <- grouped_placebo_test(modification_res,panel_data,params$cluster_var,params$att_strata)
+placebo_test_results$vol_prepay <- grouped_placebo_test(vol_prepay_res,panel_data,params$cluster_var,params$att_strata)
+placebo_test_results$zero_balance <- grouped_placebo_test(zero_balance_res,panel_data,params$cluster_var,params$att_strata)
+placebo_test_results$defeasance <- grouped_placebo_test(defeasance_res,panel_data,params$cluster_var,params$att_strata)
+
+# Concatenate results
+placebo_test_results <- bind_rows(placebo_test_results,.id="outcome")
 
 ### *** SAVE RESULTS *** ###
 
-write(
-  toJSON(placebo_test_results, pretty = TRUE, auto_unbox = TRUE),
-  file.path(fitted_dir, "placebo_test_in_time.json")
-)
+outname <- file.path(fitted_dir, "placebo_test_in_time.parquet")
+write_parquet(placebo_test_results,outname)

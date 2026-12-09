@@ -3,6 +3,7 @@ library(tidyr)
 library(tibble)
 library(fixest)
 library(ggplot2)
+library(mgcv)
 
 # Function to re-sample data by cluster with replacement
 
@@ -34,19 +35,34 @@ impute_did <- function(data,
                        event_time_col="time_since_treatment_event",
                        under_treatment_col="under_treatment",
                        outcome_col="occ",
-                       time_fe_col="region_time",
+                       covariates=NULL,
+                       fixed_effects=c("loanid","year"),
+                       att_strata=NULL,
                        iter=50000,
                        tol=1e-6){
   
   # Make sure required columns are present
-  required_cols <- unique(c(id_col,
-                            time_col,
-                            under_treatment_col,
-                            outcome_col,
-                            time_fe_col))
+  required_cols <- c(id_col,
+                     time_col,
+                     under_treatment_col,
+                     outcome_col)
   
+  required_cols <- c(required_cols,fixed_effects) 
+  
+  if (!is.null(covariates)){
+    required_cols <- c(required_cols,covariates)
+  }
+  
+  if (!is.null(att_strata)){
+    required_cols <- c(required_cols,att_strata)
+    group_att_cols <- c(att_strata,c("r"))
+  } else {
+    group_att_cols <- c("r")
+  }
+  
+  required_cols <- unique(required_cols)
   data <- data[complete.cases(data[,required_cols]),]
-
+  
   # Create cleaned version of id and time columns
   data$id <- data[[id_col]]
   data$t <- data[[time_col]]
@@ -56,15 +72,20 @@ impute_did <- function(data,
   data$r <- data[[event_time_col]]
   data$Y <- data[[outcome_col]]
   
-  # Create unit and time FE columns
-  data$unit_fe <- as.factor(data[[id_col]])
-  data$time_fe <- as.factor(data[[time_fe_col]])
-  
   # Get duration of treatment
   treatment_duration <- max(data$r,na.rm = TRUE) + 1
   
   # Get columns of interest
-  relevant_cols <- c("id","t","unit_fe","time_fe","D","r","Y")
+  relevant_cols <- c(c("id","t","D","r"),fixed_effects)
+  
+  if (!is.null(covariates)){
+    relevant_cols <- c(relevant_cols,covariates)
+  }
+  if (!is.null(att_strata)){
+    relevant_cols <- c(relevant_cols,att_strata)
+  }
+  
+  relevant_cols <- c(relevant_cols,"Y")
   data <- data[,relevant_cols]
   
   # Separate out untreated observations
@@ -75,18 +96,25 @@ impute_did <- function(data,
   treated_obs <- data[data$r %in% leads_lags,]
   
   # Drop treated observations whose fixed effects don't show up in untreated dataframe
-  unit_fe_mask <- (treated_obs$unit_fe %in% untreated_obs$unit_fe)
-  time_fe_mask <- (treated_obs$time_fe %in% untreated_obs$time_fe)
-  treated_obs <- treated_obs[unit_fe_mask & time_fe_mask,]
+  for (fe_col in fixed_effects){
+    fe_mask <- treated_obs[[fe_col]] %in% untreated_obs[[fe_col]]
+    treated_obs <- treated_obs[fe_mask,]
+    untreated_obs[[fe_col]] <- factor(untreated_obs[[fe_col]])
+    treated_obs[[fe_col]] <- factor(treated_obs[[fe_col]],
+                                    levels=levels(untreated_obs[[fe_col]]))
+  }
   
-  treated_obs$unit_fe <- factor(treated_obs$unit_fe,
-                                levels=levels(untreated_obs$unit_fe))
+  # Create formula for outcome model
+  if (!is.null(covariates)){
+    fml <- paste("Y ~", paste(covariates, collapse = " + "), "|", paste(fixed_effects, collapse = " + "))
+  }else{
+    fml <- paste("Y ~ 1 |", paste(fixed_effects, collapse = " + "))
+  }
   
-  treated_obs$time_fe <- factor(treated_obs$time_fe,
-                                levels=levels(untreated_obs$time_fe))
+  fml <- as.formula(fml)
   
   # Fit outcome model using untreated observations
-  outcome_mod <- feols(Y ~ 1 | unit_fe + time_fe,
+  outcome_mod <- feols(fml,
                        data = untreated_obs,
                        fixef.iter = iter, fixef.tol = tol, fixef.rm = "none")
   
@@ -97,7 +125,7 @@ impute_did <- function(data,
   
   # Aggregate by relative time since treatment
   att.est <- treated_obs %>% 
-    group_by(r) %>% 
+    group_by(across(all_of(group_att_cols))) %>% 
     summarize(
       Y_obs = mean(Y_obs),
       Y0_hat = mean(Y0_hat),
@@ -120,7 +148,9 @@ did_counterfactual_imputation <- function(data,
                                           event_time_col="time_since_treatment_event",
                                           under_treatment_col="under_treatment",
                                           outcome_col="occ",
-                                          time_fe_col="region_time",
+                                          covariates=NULL,
+                                          fixed_effects=c("loanid","year"),
+                                          att_strata=NULL,
                                           cluster_var="zipcode",
                                           nboot=200,
                                           alpha=0.05,
@@ -134,7 +164,9 @@ did_counterfactual_imputation <- function(data,
                     event_time_col=event_time_col,
                     under_treatment_col=under_treatment_col,
                     outcome_col=outcome_col,
-                    time_fe_col=time_fe_col,
+                    covariates=covariates,
+                    fixed_effects=fixed_effects,
+                    att_strata=att_strata,
                     iter=iter,
                     tol=tol)
   
@@ -155,7 +187,9 @@ did_counterfactual_imputation <- function(data,
                       event_time_col=event_time_col,
                       under_treatment_col=under_treatment_col,
                       outcome_col=outcome_col,
-                      time_fe_col=time_fe_col,
+                      covariates=covariates,
+                      fixed_effects=fixed_effects,
+                      att_strata=att_strata,
                       iter=iter,
                       tol=tol)
     
@@ -183,16 +217,26 @@ did_counterfactual_imputation <- function(data,
   att.rep <- bind_rows(att.boot.list)
   imputed.po.rep <- bind_rows(imputed.po.boot.list)
   
+  # Get columns over which to calculate group ATTs
+  if (!is.null(att_strata)){
+    group_att_cols <- c(att_strata,c("r"))
+  } else {
+    group_att_cols <- c("r")
+  }
+  
   # Rename columns
-  att.est <- att.est %>% select(c("r","Y_obs","Y0_hat","ATT","n")) %>% rename(n_cells = n)
-  att.rep <- att.rep %>% select(c("r","Y_obs","Y0_hat","ATT","replicate"))
+  att.est <- att.est %>% 
+    select(c(group_att_cols,c("Y_obs","Y0_hat","ATT","n"))) %>% 
+    rename(n_cells = n)
+  
+  att.rep <- att.rep %>% select(c(group_att_cols,c("Y_obs","Y0_hat","ATT","replicate")))
   
   # Calculate bootstrapped SEs, CIs, and p-values for ATT estimates
   se.est <- att.rep %>%
-    group_by(r) %>%
+    group_by(across(all_of(group_att_cols))) %>%
     summarize(se = sd(ATT))
   
-  att.est <- left_join(att.est,se.est,by="r")
+  att.est <- left_join(att.est,se.est,by=group_att_cols)
   
   z <- qnorm(1-alpha/2)
   att.est$ci.lo <- att.est$ATT - z*att.est$se
@@ -225,6 +269,7 @@ impute_cif <- function(data,
                        target_outcome="D60",
                        competing_outcomes=c("zero_balance_flag","defeased_released_flag"),
                        covariates=NULL,
+                       att_strata=NULL,
                        baseline_hazard_strata="vintage_term",
                        region_strata="cbsa_title",
                        iter=50000,
@@ -245,6 +290,14 @@ impute_cif <- function(data,
     required_cols <- c(required_cols,covariates)
   }
   
+  if (!is.null(att_strata)){
+    required_cols <- c(required_cols,att_strata)
+    group_att_cols <- c(att_strata,c("r"))
+  } else {
+    group_att_cols <- c("r")
+  }
+  
+  required_cols <- unique(required_cols)
   data <- data[complete.cases(data[,required_cols]),]
   
   # Create cleaned version of id and time columns
@@ -270,10 +323,16 @@ impute_cif <- function(data,
   data$Y_any <- as.integer((data$Y_target==1)|(data$Y_competing == 1))
   
   # Get columns of interest
-  relevant_cols <- c("id","t","baseline_hazard_strata","region","D","D_new","r","Y_target","Y_competing","Y_any")
+  relevant_cols <- c("id","t","baseline_hazard_strata","region","D","D_new","r")
   if (!is.null(covariates)){
     relevant_cols <- c(relevant_cols,covariates)
   }
+  if (!is.null(att_strata)){
+    relevant_cols <- c(relevant_cols,att_strata)
+  }
+  
+  relevant_cols <- unique(c(relevant_cols,c("Y_target","Y_competing","Y_any")))
+  
   data <- data[,relevant_cols]
   
   # Drop entries after outcome occurs
@@ -399,7 +458,7 @@ impute_cif <- function(data,
   
   # Aggregate by relative time since treatment
   att.est <- treatment_cohorts %>% 
-    group_by(r) %>% 
+    group_by(across(all_of(group_att_cols))) %>% 
     summarize(
       F_obs = mean(F_obs),
       F0_hat = mean(F0_hat),
@@ -425,6 +484,7 @@ cif_counterfactual_imputation <- function(data,
                                           target_outcome="D60",
                                           competing_outcomes=c("zero_balance_flag","defeased_released_flag"),
                                           covariates=NULL,
+                                          att_strata=NULL,
                                           baseline_hazard_strata="vintage_term",
                                           region_strata="cbsa_title",
                                           cluster_var="zipcode",
@@ -443,6 +503,7 @@ cif_counterfactual_imputation <- function(data,
                     target_outcome=target_outcome,
                     competing_outcomes=competing_outcomes,
                     covariates=covariates,
+                    att_strata=att_strata,
                     baseline_hazard_strata=baseline_hazard_strata,
                     region_strata=region_strata,
                     iter=iter,
@@ -468,6 +529,7 @@ cif_counterfactual_imputation <- function(data,
                       target_outcome=target_outcome,
                       competing_outcomes=competing_outcomes,
                       covariates=covariates,
+                      att_strata=att_strata,
                       baseline_hazard_strata=baseline_hazard_strata,
                       region_strata=region_strata,
                       iter=iter,
@@ -497,16 +559,26 @@ cif_counterfactual_imputation <- function(data,
   att.rep <- bind_rows(att.boot.list)
   imputed.po.rep <- bind_rows(imputed.po.boot.list)
   
+  # Get columns over which to calculate group ATTs
+  if (!is.null(att_strata)){
+    group_att_cols <- c(att_strata,c("r"))
+  } else {
+    group_att_cols <- c("r")
+  }
+  
   # Rename columns
-  att.est <- att.est %>% select(c("r","F_obs","F0_hat","ATT","n")) %>% rename(n_cells = n)
-  att.rep <- att.rep %>% select(c("r","F_obs","F0_hat","ATT","replicate"))
+  att.est <- att.est %>% 
+    select(c(group_att_cols,c("F_obs","F0_hat","ATT","n"))) %>% 
+    rename(n_cells = n)
+  
+  att.rep <- att.rep %>% select(c(group_att_cols,c("F_obs","F0_hat","ATT","replicate")))
   
   # Calculate bootstrapped SEs, CIs, and p-values for ATT estimates
   se.est <- att.rep %>%
-    group_by(r) %>%
+    group_by(across(all_of(group_att_cols))) %>%
     summarize(se = sd(ATT))
   
-  att.est <- left_join(att.est,se.est,by="r")
+  att.est <- left_join(att.est,se.est,by=group_att_cols)
   
   z <- qnorm(1-alpha/2)
   att.est$ci.lo <- att.est$ATT - z*att.est$se
@@ -557,14 +629,20 @@ wald_pre_test <- function(b_hat, V, G) {
   )
 }
 
-in_time_placebo_test <- function(res, panel_data, cluster_var, alpha=0.05) {
-  # res: list containing ATT estimates and bootstrap replicates
+in_time_placebo_test <- function(att.est,
+                                 att.rep,
+                                 panel_data,
+                                 cluster_var,
+                                 alpha=0.05){
+  
+  # att.est: point estimates of ATT under placebo treatment
+  # att.rep: bootstrapped replicates of ATT under placebo treatment
   # panel_data: data used in estimation sample
   # cluster_var: level at which to cluster SEs (affects degrees of freedom)
   # alpha: significance level used when constructing TOST minimum equivalence range
   
-  att.est <- res$att.est %>% select(c(r,ATT,se))
-  att.rep <- res$att.rep %>% select(c(r,ATT,replicate))
+  att.est <- att.est %>% ungroup() %>% select(c(r,ATT,se))
+  att.rep <- att.rep %>% ungroup() %>% select(c(r,ATT,replicate))
   
   # Filter for periods under placebo treatment
   att.est <- att.est[att.est$r >= 0,]
@@ -610,6 +688,52 @@ in_time_placebo_test <- function(res, panel_data, cluster_var, alpha=0.05) {
   placebo_test_results$TOST_alpha <- alpha
   placebo_test_results$TOST_delta <- delta
   
+  return(placebo_test_results)
+}
+
+# Function to conduct placebo tests when 
+# ATT estimates are stratified by group 
+
+grouped_placebo_test <- function(res,
+                                 panel_data,
+                                 cluster_var,
+                                 att_strata,
+                                 alpha=0.05){
+  
+  # Initialize empty list
+  placebo_test_results <- list()
+  
+  # Conduct placebo tests for each group
+  att.est <- res$att.est
+  att.rep <- res$att.rep
+  stratified_data <- panel_data %>% group_by(across(all_of(att_strata))) %>% group_split()
+  
+  for (i in seq(1,length(stratified_data))){
+    
+    group_data <- stratified_data[[i]]
+    group_attributes <- unique(group_data[att_strata])
+    group.att.est <- att.est
+    group.att.rep <- att.rep
+    
+    for (attribute in colnames(group_attributes)){
+      
+      value <- group_attributes[attribute]
+      
+      group.att.est <- group.att.est %>% filter(.data[[attribute]] == .env$value)
+      group.att.rep <- group.att.rep %>% filter(.data[[attribute]] == .env$value)
+    }
+    
+    group_results <- in_time_placebo_test(group.att.est,
+                                          group.att.rep,
+                                          group_data,
+                                          cluster_var,
+                                          alpha)
+    
+    group_results <- cbind(unique(group_data[att_strata]),data.frame(group_results))
+    placebo_test_results[[i]] <- group_results
+  }
+  
+  placebo_test_results <- bind_rows(placebo_test_results)
   return(placebo_test_results)
 }
 
