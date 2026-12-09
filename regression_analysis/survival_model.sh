@@ -26,7 +26,7 @@ NBOOTS=200
 Rscript survival_model.R \
 --name "surv_base_case" \
 --treatment_scenario "zipcode_base_case" \
---floodzones "FEMA_100y_floodplain,FEMA_500y_floodplain" \
+--att_strata "floodzone" \
 --proptype $PROPTYPE \
 --nboots $NBOOTS
 
