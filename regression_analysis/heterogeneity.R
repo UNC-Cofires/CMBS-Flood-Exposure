@@ -34,14 +34,11 @@ panel_data <- panel_data %>% rename(id=loanid,t=year)
 relevant_cols <- c("id",
                    "t",
                    "vintage",
-                   "securltv",
-                   "securdscr",
                    "propyear",
                    "units",
                    "rentarea",
                    "num_structures",
                    "structure_footprint_sqmeters",
-                   "floodzone",
                    "structure_floodplain_share",
                    "pctrollnext2years",
                    "remainingterm")
@@ -138,6 +135,14 @@ res <- readRDS(file.path(data_folder,glue("{proptype}_{outcome}_did.rds")))
 imputed.po.est <- res$imputed.po.est
 imputed.po.rep <- res$imputed.po.rep
 
+# Filter for properties inside FEMA 100-year floodplain
+imputed.po.est <- imputed.po.est %>% filter(floodzone == "FEMA_100y_floodplain")
+imputed.po.rep <- imputed.po.rep %>% filter(floodzone == "FEMA_100y_floodplain")
+
+# Filter for post-flood observations
+imputed.po.est <- imputed.po.est %>% filter(r >= 0)
+imputed.po.rep <- imputed.po.rep %>% filter(r >= 0)
+
 # Attach data on property attributes
 imputed.po.est <- left_join(imputed.po.est,hte_attributes,by=c("id","t"))
 imputed.po.rep <- left_join(imputed.po.rep,hte_attributes,by=c("id","t"))
@@ -226,7 +231,7 @@ catt_by_num_stories <- catt_continuous(imputed.po.est,
 plot_catt_continuous(catt_by_num_stories,xlabel="Number of stories")
 write_parquet(catt_by_num_stories, sink=file.path(outfolder,glue("{proptype}_{outcome}_catt_by_num_stories.parquet")))
 
-## CATT by number of stories
+## CATT by year built
 catt_by_year_built <- catt_continuous(imputed.po.est,
                                        imputed.po.rep,
                                        outcome="Y_delta",
@@ -236,14 +241,6 @@ catt_by_year_built <- catt_continuous(imputed.po.est,
 
 plot_catt_continuous(catt_by_year_built,xlabel="Year built")
 write_parquet(catt_by_year_built, sink=file.path(outfolder,glue("{proptype}_{outcome}_catt_by_year_built.parquet")))
-
-## CATT by flood zone
-catt_by_floodzone <- catt_categorical(imputed.po.est,
-                                      imputed.po.rep,
-                                      outcome="Y_delta",
-                                      covariate="floodzone")
-
-write_parquet(catt_by_floodzone, sink=file.path(outfolder,glue("{proptype}_{outcome}_catt_by_floodzone.parquet")))
 
 ## --- HOUSING MARKET ATTRIBUTES --- ##
 
@@ -294,6 +291,14 @@ res <- readRDS(file.path(data_folder,glue("{proptype}_{outcome}_survival.rds")))
 imputed.po.est <- res$imputed.po.est
 imputed.po.rep <- res$imputed.po.rep
 
+# Filter for properties inside FEMA 100-year floodplain
+imputed.po.est <- imputed.po.est %>% filter(floodzone == "FEMA_100y_floodplain")
+imputed.po.rep <- imputed.po.rep %>% filter(floodzone == "FEMA_100y_floodplain")
+
+# Filter for post-flood observations
+imputed.po.est <- imputed.po.est %>% filter(r >= 0)
+imputed.po.rep <- imputed.po.rep %>% filter(r >= 0)
+
 # Attach data on property attributes
 imputed.po.est <- left_join(imputed.po.est,hte_attributes,by=c("id","t"))
 imputed.po.rep <- left_join(imputed.po.rep,hte_attributes,by=c("id","t"))
@@ -323,7 +328,7 @@ write_parquet(imputed.po.est, sink=file.path(outfolder,glue("{proptype}_{outcome
 catt_by_LTV <- catt_continuous(imputed.po.est,
                                imputed.po.rep,
                                outcome="F_delta",
-                               covariate="securltv.x",
+                               covariate="securltv",
                                included_periods=c(0),
                                ticks=seq(50,80,by=0.5))
 
@@ -335,7 +340,7 @@ write_parquet(catt_by_LTV, sink=file.path(outfolder,glue("{proptype}_{outcome}_c
 catt_by_DSCR <- catt_continuous(imputed.po.est,
                                 imputed.po.rep,
                                 outcome="F_delta",
-                                covariate="securdscr.x",
+                                covariate="securdscr",
                                 included_periods=c(0),
                                 ticks=seq(1.1,2.5,by=0.01))
 
@@ -352,3 +357,60 @@ catt_by_vintage <- catt_continuous(imputed.po.est,
 
 plot_catt_continuous(catt_by_vintage,xlabel="Vintage")
 write_parquet(catt_by_vintage, sink=file.path(outfolder,glue("{proptype}_{outcome}_catt_by_vintage.parquet")))
+
+
+### *** RETAIL / OCCUPANCY *** ###
+
+# Load data
+scenario <- "base_case"
+proptype <- "RT"
+outcome <- "occ"
+data_folder <- file.path(pwd,glue("fitted_models/{scenario}/{proptype}"))
+data <- readRDS(file.path(data_folder,glue("{proptype}_data.rds")))
+res <- readRDS(file.path(data_folder,glue("{proptype}_{outcome}_did.rds")))
+imputed.po.est <- res$imputed.po.est
+imputed.po.rep <- res$imputed.po.rep
+
+# Filter for properties inside FEMA 100-year floodplain
+imputed.po.est <- imputed.po.est %>% filter(floodzone == "FEMA_100y_floodplain")
+imputed.po.rep <- imputed.po.rep %>% filter(floodzone == "FEMA_100y_floodplain")
+
+# Filter for post-flood observations
+imputed.po.est <- imputed.po.est %>% filter(r >= 0)
+imputed.po.rep <- imputed.po.rep %>% filter(r >= 0)
+
+# Attach data on property attributes
+imputed.po.est <- left_join(imputed.po.est,hte_attributes,by=c("id","t"))
+imputed.po.rep <- left_join(imputed.po.rep,hte_attributes,by=c("id","t"))
+
+# Attach data on flood treatment intensity
+flood_intensity <- data[,c("loanid","year","treatment_intensity")] %>% rename(id=loanid,g=year)
+imputed.po.est$g <- imputed.po.est$t - imputed.po.est$r
+imputed.po.rep$g <- imputed.po.rep$t - imputed.po.rep$r
+imputed.po.est <- left_join(imputed.po.est,flood_intensity,by=c("id","g"))
+imputed.po.rep <- left_join(imputed.po.rep,flood_intensity,by=c("id","g"))
+
+# Attach data on evidence of direct physical damage
+imputed.po.est <- left_join(imputed.po.est,hte_direct_damage,by=c("id","g"))
+imputed.po.rep <- left_join(imputed.po.rep,hte_direct_damage,by=c("id","g"))
+
+# Attach data on repetitive treatment
+repeat_treatment <- data[,c("loanid","year","under_repeat_treatment")] %>% rename(id=loanid,t=year)
+imputed.po.est <- left_join(imputed.po.est,repeat_treatment,by=c("id","t"))
+imputed.po.rep <- left_join(imputed.po.rep,repeat_treatment,by=c("id","t"))
+
+# Save data
+write_parquet(imputed.po.est, sink=file.path(outfolder,glue("{proptype}_{outcome}_imputed_po_with_hte_attributes.parquet")))
+
+## --- LEASE MATURITY --- ##
+
+## CATT by percentage of leases rolling in next two years
+catt_by_pctrollnext2years <- catt_continuous(imputed.po.est,
+                                             imputed.po.rep,
+                                             outcome="Y_delta",
+                                             covariate="pctrollnext2years",
+                                             included_periods=c(0),
+                                             ticks=seq(0,50,by=1))
+
+plot_catt_continuous(catt_by_pctrollnext2years,xlabel="Percentage of leases rolling in next 2 years")
+write_parquet(catt_by_pctrollnext2years, sink=file.path(outfolder,glue("{proptype}_{outcome}_catt_by_pctrollnext2years.parquet")))
