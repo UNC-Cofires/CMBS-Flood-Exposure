@@ -17,13 +17,13 @@ permute_treatment_history <- function(data,
                                       treatment_status,
                                       cluster_var,
                                       time_col,
-                                      event_time_user,
+                                      event_time_col,
                                       treatment_variable){
-  # panel_data: data used in estimation sample
+  # data: data used in estimation sample
   # treatment_status: neighborhood-level treatment assignment data frame
   # cluster_var: column name denoting level at which treatment is assigned (e.g., "zipcode")
   # time_col: column name denoting time period (e.g., "year")
-  # event_time_user: user-defined event time column name 
+  # event_time_col: user-defined event time column name 
   # treatment_variable: user-defined treatment status indicator column name
 
   clusters <- unique(treatment_status[[cluster_var]])
@@ -35,24 +35,34 @@ permute_treatment_history <- function(data,
   
   shuffled_treatment <- shuffled_treatment %>% 
     rename("{cluster_var}":="recipient_cluster") %>% 
-    select(all_of(c(cluster_var,"year",treatment_variable,event_time_user)))
+    select(all_of(c(cluster_var,"year",treatment_variable,event_time_col)))
   
-  shuffled_data <- panel_data %>% select(-all_of(c(treatment_variable,event_time_user))) %>% left_join(shuffled_treatment,by = c(cluster_var,time_col))
+  shuffled_data <- data %>% select(-all_of(c(treatment_variable,event_time_col))) %>% left_join(shuffled_treatment,by = c(cluster_var,time_col))
   
   return(shuffled_data)
 }
 
 permutation_test <- function(data,
+                             treatment_status,
                              id_col="loanid",
                              time_col="year",
                              event_time_col="time_since_treatment_event",
                              under_treatment_col="under_treatment",
                              outcome_col="occ",
-                             time_fe_col="region_time",
+                             covariates=NULL,
+                             fixed_effects=c("loanid","year"),
+                             att_strata=NULL,
                              cluster_var="zipcode",
                              nperm=1000,
                              iter=50000,
                              tol=1e-6){
+  
+  # Get columns over which to stratify ATT estimates
+  if (!is.null(att_strata)){
+    group_att_cols <- c(att_strata,c("r"))
+  } else {
+    group_att_cols <- c("r")
+  }
 
   
   # Compute ATT using actual treatment histories
@@ -62,11 +72,13 @@ permutation_test <- function(data,
                     event_time_col=event_time_col,
                     under_treatment_col=under_treatment_col,
                     outcome_col=outcome_col,
-                    time_fe_col=time_fe_col,
+                    covariates=covariates,
+                    fixed_effects=fixed_effects,
+                    att_strata=att_strata,
                     iter=iter,
                     tol=tol)
   
-  att.est <- res$att %>% select(r,ATT) %>% rename(ATT.actual = ATT)
+  att.est <- res$att %>% select(c(group_att_cols,c("ATT"))) %>% rename(ATT.actual = ATT)
   
   # Use shuffled treatment histories to compute distribution of ATT
   # estimates under sharp null hypothesis. 
@@ -88,11 +100,13 @@ permutation_test <- function(data,
                       event_time_col=event_time_col,
                       under_treatment_col=under_treatment_col,
                       outcome_col=outcome_col,
-                      time_fe_col=time_fe_col,
+                      covariates=covariates,
+                      fixed_effects=fixed_effects,
+                      att_strata=att_strata,
                       iter=iter,
                       tol=tol)
     
-    att.null <- res$att %>% select(r,ATT)
+    att.null <- res$att %>% select(c(group_att_cols,c("ATT")))
     att.null$replicate <- i
     data_list[[i]] <- att.null
     
@@ -103,12 +117,12 @@ permutation_test <- function(data,
   # Create indicator variable for instances when permuted treatment history
   # results in an ATT estimate that is more extreme than actual treatment history
   att.null <- bind_rows(data_list) %>% rename(ATT.permuted = ATT)
-  att.null <- left_join(att.null,att.est,by="r")
+  att.null <- left_join(att.null,att.est,by=group_att_cols)
   att.null$permuted.more.extreme <- as.integer(abs(att.null$ATT.permuted) >= abs(att.null$ATT.actual))
   
   # Compute Fisher exact p-value
   perm.p.value <- att.null %>% 
-    group_by(r) %>% 
+    group_by(across(all_of(group_att_cols))) %>% 
     summarise(p.value = mean(permuted.more.extreme, na.rm = TRUE),
               n.perm.more.extreme = sum(permuted.more.extreme, na.rm = TRUE),
               n.perm = n())
@@ -147,7 +161,7 @@ num_cores <- availableCores()
 option_list <- list(
   make_option("--name", type = "character", default = format(Sys.time(), "%Y-%m-%d_model_run")),
   make_option("--proptype", type = "character", default = "MF"),
-  make_option("--nperm",    type = "integer",   default = 1000)
+  make_option("--nperm",    type = "integer",   default = 100)
   )
 
 # Load full set of user-defined parameters used in model run
@@ -178,12 +192,15 @@ treatment_status <- treatment_status[,c(params$cluster_var,
 
 ## 60+ days delinquent
 res <- permutation_test(panel_data,
-                        outcome_col="D60",
+                        treatment_status,
                         id_col="loanid",
                         time_col="year",
                         event_time_col=params$event_time,
                         under_treatment_col=params$treatment_variable,
-                        time_fe_col="region_time",
+                        outcome_col="D60",
+                        covariates=params$covariates,
+                        fixed_effects=params$fixed_effects,
+                        att_strata=params$att_strata,
                         cluster_var=params$cluster_var,
                         nperm=nperm)
 
@@ -191,12 +208,15 @@ save_result_as_parquet(res,fitted_dir,proptype,"D60")
 
 ## Occupancy
 res <- permutation_test(panel_data,
-                        outcome_col="occ",
+                        treatment_status,
                         id_col="loanid",
                         time_col="year",
                         event_time_col=params$event_time,
                         under_treatment_col=params$treatment_variable,
-                        time_fe_col="region_time",
+                        outcome_col="occ",
+                        covariates=params$covariates,
+                        fixed_effects=params$fixed_effects,
+                        att_strata=params$att_strata,
                         cluster_var=params$cluster_var,
                         nperm=nperm)
 
@@ -204,12 +224,15 @@ save_result_as_parquet(res,fitted_dir,proptype,"occ")
 
 ## Net operating income
 res <- permutation_test(panel_data,
-                        outcome_col="log_noi",
+                        treatment_status,
                         id_col="loanid",
                         time_col="year",
                         event_time_col=params$event_time,
                         under_treatment_col=params$treatment_variable,
-                        time_fe_col="region_time",
+                        outcome_col="log_noi",
+                        covariates=params$covariates,
+                        fixed_effects=params$fixed_effects,
+                        att_strata=params$att_strata,
                         cluster_var=params$cluster_var,
                         nperm=nperm)
 
@@ -217,12 +240,15 @@ save_result_as_parquet(res,fitted_dir,proptype,"noi")
 
 ## Revenues
 res <- permutation_test(panel_data,
-                        outcome_col="log_rev",
+                        treatment_status,
                         id_col="loanid",
                         time_col="year",
                         event_time_col=params$event_time,
                         under_treatment_col=params$treatment_variable,
-                        time_fe_col="region_time",
+                        outcome_col="log_rev",
+                        covariates=params$covariates,
+                        fixed_effects=params$fixed_effects,
+                        att_strata=params$att_strata,
                         cluster_var=params$cluster_var,
                         nperm=nperm)
 
@@ -230,12 +256,15 @@ save_result_as_parquet(res,fitted_dir,proptype,"rev")
 
 ## Expenses
 res <- permutation_test(panel_data,
-                        outcome_col="log_exp",
+                        treatment_status,
                         id_col="loanid",
                         time_col="year",
                         event_time_col=params$event_time,
                         under_treatment_col=params$treatment_variable,
-                        time_fe_col="region_time",
+                        outcome_col="log_exp",
+                        covariates=params$covariates,
+                        fixed_effects=params$fixed_effects,
+                        att_strata=params$att_strata,
                         cluster_var=params$cluster_var,
                         nperm=nperm)
 
@@ -243,12 +272,15 @@ save_result_as_parquet(res,fitted_dir,proptype,"exp")
 
 ## DSCR < 1.0
 res <- permutation_test(panel_data,
-                        outcome_col="dscr_below_one",
+                        treatment_status,
                         id_col="loanid",
                         time_col="year",
                         event_time_col=params$event_time,
                         under_treatment_col=params$treatment_variable,
-                        time_fe_col="region_time",
+                        outcome_col="dscr_below_one",
+                        covariates=params$covariates,
+                        fixed_effects=params$fixed_effects,
+                        att_strata=params$att_strata,
                         cluster_var=params$cluster_var,
                         nperm=nperm)
 
@@ -256,12 +288,15 @@ save_result_as_parquet(res,fitted_dir,proptype,"dscr_below_one")
 
 ## Missing NOI data
 res <- permutation_test(panel_data,
-                        outcome_col="missing_noi",
+                        treatment_status,
                         id_col="loanid",
                         time_col="year",
                         event_time_col=params$event_time,
                         under_treatment_col=params$treatment_variable,
-                        time_fe_col="region_time",
+                        outcome_col="missing_noi",
+                        covariates=params$covariates,
+                        fixed_effects=params$fixed_effects,
+                        att_strata=params$att_strata,
                         cluster_var=params$cluster_var,
                         nperm=nperm)
 

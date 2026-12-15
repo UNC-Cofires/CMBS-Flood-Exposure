@@ -717,7 +717,7 @@ grouped_placebo_test <- function(res,
     
     for (attribute in colnames(group_attributes)){
       
-      value <- group_attributes[attribute]
+      value <- group_attributes[[attribute]][1]
       
       group.att.est <- group.att.est %>% filter(.data[[attribute]] == .env$value)
       group.att.rep <- group.att.rep %>% filter(.data[[attribute]] == .env$value)
