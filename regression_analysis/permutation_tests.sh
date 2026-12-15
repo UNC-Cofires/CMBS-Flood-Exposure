@@ -2,8 +2,8 @@
 
 #SBATCH -p general
 #SBATCH -N 1
-#SBATCH -n 8
-#SBATCH --mem=200g
+#SBATCH -n 2
+#SBATCH --mem=120g
 #SBATCH -t 2-00:00:00
 #SBATCH --mail-type=all
 #SBATCH --job-name=perm_tests
@@ -20,7 +20,7 @@ PROPTYPES=("GSE-MF" "MF" "RT" "OF")
 PROPTYPE=${PROPTYPES[$SLURM_ARRAY_TASK_ID]}
 
 # Number of times to permute treatment assignments
-NPERM=100
+NPERM=1000
 
 # Spatial permutation test for property financial outcomes
 Rscript permutation_test_baseline_model.R --name "base_case" --proptype $PROPTYPE --nperm $NPERM
