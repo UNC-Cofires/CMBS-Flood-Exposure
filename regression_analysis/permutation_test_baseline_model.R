@@ -161,7 +161,7 @@ num_cores <- availableCores()
 option_list <- list(
   make_option("--name", type = "character", default = format(Sys.time(), "%Y-%m-%d_model_run")),
   make_option("--proptype", type = "character", default = "MF"),
-  make_option("--nperm",    type = "integer",   default = 100)
+  make_option("--nperm",    type = "integer",   default = 1000)
   )
 
 # Load full set of user-defined parameters used in model run

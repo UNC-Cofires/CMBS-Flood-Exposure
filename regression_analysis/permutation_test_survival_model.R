@@ -18,17 +18,17 @@ permute_treatment_history <- function(data,
                                       treatment_status,
                                       cluster_var,
                                       time_col,
-                                      event_time_user,
+                                      event_time_col,
                                       treatment_variable,
                                       treatment_event){
-  # panel_data: data used in estimation sample
+  # data: data used in estimation sample
   # treatment_status: neighborhood-level treatment assignment data frame
   # cluster_var: column name denoting level at which treatment is assigned (e.g., "zipcode")
   # time_col: column name denoting time period (e.g., "year")
-  # event_time_user: user-defined event time column name 
+  # event_time_col: user-defined event time column name 
   # treatment_variable: user-defined treatment status indicator column name
   # treatment_event: user-defined treatment event indicator column name
-
+  
   clusters <- unique(treatment_status[[cluster_var]])
   
   shuffled_clusters <- data.frame(recipient_cluster=clusters,donor_cluster=clusters)
@@ -38,9 +38,9 @@ permute_treatment_history <- function(data,
   
   shuffled_treatment <- shuffled_treatment %>% 
     rename("{cluster_var}":="recipient_cluster") %>% 
-    select(all_of(c(cluster_var,"year",treatment_variable,treatment_event,event_time_user)))
+    select(all_of(c(cluster_var,"year",treatment_variable,treatment_event,event_time_col)))
   
-  shuffled_data <- panel_data %>% select(-all_of(c(treatment_variable,treatment_event,event_time_user))) %>% left_join(shuffled_treatment,by = c(cluster_var,time_col))
+  shuffled_data <- data %>% select(-all_of(c(treatment_variable,treatment_event,event_time_col))) %>% left_join(shuffled_treatment,by = c(cluster_var,time_col))
   
   return(shuffled_data)
 }
@@ -55,12 +55,20 @@ permutation_test <- function(data,
                              target_outcome="D60",
                              competing_outcomes=c("zero_balance_flag","defeased_released_flag"),
                              covariates=NULL,
+                             att_strata=NULL,
                              baseline_hazard_strata="vintage_term",
                              region_strata="cbsa_title",
                              cluster_var="zipcode",
                              nperm=1000,
                              iter=50000,
                              tol=1e-6){
+  
+  # Get columns over which to stratify ATT estimates
+  if (!is.null(att_strata)){
+    group_att_cols <- c(att_strata,c("r"))
+  } else {
+    group_att_cols <- c("r")
+  }
   
   # Compute ATT using actual treatment histories
   res <- impute_cif(data,
@@ -72,12 +80,13 @@ permutation_test <- function(data,
                     target_outcome=target_outcome,
                     competing_outcomes=competing_outcomes,
                     covariates=covariates,
+                    att_strata=att_strata,
                     baseline_hazard_strata=baseline_hazard_strata,
                     region_strata=region_strata,
                     iter=iter,
                     tol=tol)
   
-  att.est <- res$att %>% select(r,ATT) %>% rename(ATT.actual = ATT)
+  att.est <- res$att %>% select(c(group_att_cols,c("ATT"))) %>% rename(ATT.actual = ATT)
   
   # Use shuffled treatment histories to compute distribution of ATT
   # estimates under sharp null hypothesis. 
@@ -103,12 +112,13 @@ permutation_test <- function(data,
                       target_outcome=target_outcome,
                       competing_outcomes=competing_outcomes,
                       covariates=covariates,
+                      att_strata=att_strata,
                       baseline_hazard_strata=baseline_hazard_strata,
                       region_strata=region_strata,
                       iter=iter,
                       tol=tol)
     
-    att.null <- res$att %>% select(r,ATT)
+    att.null <- res$att %>% select(c(group_att_cols,c("ATT")))
     att.null$replicate <- i
     data_list[[i]] <- att.null
     
@@ -119,12 +129,12 @@ permutation_test <- function(data,
   # Create indicator variable for instances when permuted treatment history
   # results in an ATT estimate that is more extreme than actual treatment history
   att.null <- bind_rows(data_list) %>% rename(ATT.permuted = ATT)
-  att.null <- left_join(att.null,att.est,by="r")
+  att.null <- left_join(att.null,att.est,by=group_att_cols)
   att.null$permuted.more.extreme <- as.integer(abs(att.null$ATT.permuted) >= abs(att.null$ATT.actual))
   
   # Compute Fisher exact p-value
   perm.p.value <- att.null %>% 
-    group_by(r) %>% 
+    group_by(across(all_of(group_att_cols))) %>%
     summarise(p.value = mean(permuted.more.extreme, na.rm = TRUE),
               n.perm.more.extreme = sum(permuted.more.extreme, na.rm = TRUE),
               n.perm = n())
@@ -200,7 +210,8 @@ res <- permutation_test(panel_data,
                         under_treatment_col=params$treatment_variable,
                         target_outcome="D60",
                         competing_outcomes=c("zero_balance_flag","defeased_released_flag"),
-                        covariates=c("securltv","securdscr"),
+                        covariates=params$covariates,
+                        att_strata=params$att_strata,
                         cluster_var=params$cluster_var,
                         nperm=nperm)
 
@@ -214,7 +225,8 @@ res <- permutation_test(panel_data,
                         under_treatment_col=params$treatment_variable,
                         target_outcome="modification_flag",
                         competing_outcomes=c("zero_balance_flag","defeased_released_flag"),
-                        covariates=c("securltv","securdscr"),
+                        covariates=params$covariates,
+                        att_strata=params$att_strata,
                         cluster_var=params$cluster_var,
                         nperm=nperm)
 
@@ -228,7 +240,8 @@ res <- permutation_test(panel_data,
                         under_treatment_col=params$treatment_variable,
                         target_outcome="zero_balance_flag",
                         competing_outcomes=c("defeased_released_flag"),
-                        covariates=c("securltv","securdscr"),
+                        covariates=params$covariates,
+                        att_strata=params$att_strata,
                         cluster_var=params$cluster_var,
                         nperm=nperm)
 
@@ -242,7 +255,8 @@ res <- permutation_test(panel_data,
                         under_treatment_col=params$treatment_variable,
                         target_outcome="vol_prepay",
                         competing_outcomes=c("zero_balance_flag","defeased_released_flag"),
-                        covariates=c("securltv","securdscr"),
+                        covariates=params$covariates,
+                        att_strata=params$att_strata,
                         cluster_var=params$cluster_var,
                         nperm=nperm)
 
@@ -256,7 +270,8 @@ res <- permutation_test(panel_data,
                         under_treatment_col=params$treatment_variable,
                         target_outcome="defeased_released_flag",
                         competing_outcomes=c("zero_balance_flag"),
-                        covariates=c("securltv","securdscr"),
+                        covariates=params$covariates,
+                        att_strata=params$att_strata,
                         cluster_var=params$cluster_var,
                         nperm=nperm)
 
