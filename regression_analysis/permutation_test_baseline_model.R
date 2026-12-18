@@ -144,6 +144,9 @@ save_result_as_parquet <- function(res,outfolder,proptype,outcome){
 
 ### *** INITIAL SETUP *** ###
 
+# Set random seed for reproducibility
+set.seed(42)
+
 # Get current working directory and project root
 pwd <- here::here()
 project_root <- dirname(pwd)
