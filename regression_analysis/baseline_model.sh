@@ -4,7 +4,7 @@
 #SBATCH -N 1
 #SBATCH -n 1
 #SBATCH --mem=120g
-#SBATCH -t 5-00:00:00
+#SBATCH -t 11-00:00:00
 #SBATCH --mail-type=all
 #SBATCH --job-name=baseline_model
 #SBATCH --mail-user=kieranf@email.unc.edu
@@ -20,7 +20,7 @@ PROPTYPES=("GSE-MF" "MF" "RT" "OF")
 PROPTYPE=${PROPTYPES[$SLURM_ARRAY_TASK_ID]}
 
 # Number of bootstrap replicates drawn when computing SEs
-NBOOTS=5000
+NBOOTS=2000
 
 # Base case
 Rscript baseline_model.R \
