@@ -204,20 +204,6 @@ write(
 
 ### *** FIT MODELS *** ###
 
-occ_res <- did_counterfactual_imputation(panel_data,
-                                         outcome_col="occ",
-                                         id_col="loanid",
-                                         time_col="year",
-                                         event_time_col=params$event_time,
-                                         under_treatment_col=params$treatment_variable,
-                                         covariates=params$covariates,
-                                         fixed_effects=params$fixed_effects,
-                                         att_strata=params$att_strata,
-                                         cluster_var=geog_unit,
-                                         nboot=params$nboots)
-
-save_result_as_parquet(occ_res,outfolder,params$proptype,"occ")
-
 ## 60+ days delinquent
 D60_res <- did_counterfactual_imputation(panel_data,
                                          outcome_col="D60",
