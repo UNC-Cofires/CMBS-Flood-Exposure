@@ -598,6 +598,290 @@ cif_counterfactual_imputation <- function(data,
   return(res)
 }
 
+# Function to calculate the share of flood-attributable delinquencies
+# or other events (population attributable fraction)
+
+impute_paf <- function(data,
+                       id_col="loanid",
+                       time_col="year",
+                       event_time_col="time_since_treatment_event",
+                       treatment_event_col="treatment_event",
+                       under_treatment_col="under_treatment",
+                       target_outcome="D60",
+                       competing_outcomes=c("zero_balance_flag","defeased_released_flag"),
+                       covariates=NULL,
+                       paf_strata=NULL,
+                       baseline_hazard_strata="vintage_term",
+                       region_strata="cbsa_title",
+                       iter=50000,
+                       tol=1e-6){
+  
+  # Make sure required columns are present
+  required_cols <- c(id_col,
+                     time_col,
+                     treatment_event_col,
+                     under_treatment_col,
+                     baseline_hazard_strata,
+                     region_strata,
+                     target_outcome)
+  
+  
+  required_cols <- c(required_cols,competing_outcomes)
+  
+  if (!is.null(covariates)){
+    required_cols <- c(required_cols,covariates)
+  }
+  
+  if (!is.null(paf_strata)){
+    required_cols <- c(required_cols,paf_strata)
+    group_paf_cols <- c(paf_strata)
+  } else {
+    group_paf_cols <- NULL
+  }
+  
+  required_cols <- unique(required_cols)
+  data <- data[complete.cases(data[,required_cols]),]
+  
+  # Create cleaned version of id and time columns
+  data$id <- data[[id_col]]
+  data$t <- data[[time_col]]
+  
+  # Create variables baseline hazard and region
+  data$baseline_hazard_strata <- as.factor(data[[baseline_hazard_strata]])
+  data$region <- as.factor(data[[region_strata]])
+  
+  # Create cleaned version of treatment columns
+  data$D <- data[[under_treatment_col]]
+  data$D_new <- data[[treatment_event_col]]
+  data$r <- data[[event_time_col]]
+  
+  # Get duration of treatment
+  treatment_duration <- max(data$r,na.rm = TRUE) + 1
+  
+  # Create indicator variables for event of interest + competing events
+  data$Y_target <- as.integer(data[[target_outcome]] == 1)
+  data$Y_competing <- as.integer(rowSums(data[,competing_outcomes, drop = FALSE]) >= 1)
+  data$Y_competing <- as.integer((data$Y_competing == 1)&(data$Y_target != 1))
+  data$Y_any <- as.integer((data$Y_target==1)|(data$Y_competing == 1))
+  
+  # Get columns of interest
+  relevant_cols <- c("id","t","baseline_hazard_strata","region","D","D_new","r")
+  if (!is.null(covariates)){
+    relevant_cols <- c(relevant_cols,covariates)
+  }
+  if (!is.null(paf_strata)){
+    relevant_cols <- c(relevant_cols,paf_strata)
+  }
+  
+  relevant_cols <- unique(c(relevant_cols,c("Y_target","Y_competing","Y_any")))
+  
+  data <- data[,relevant_cols]
+  
+  # Drop entries after outcome occurs
+  data <- data %>%
+    group_by(id) %>%
+    filter(cumsum(lag(Y_any == 1, default = FALSE)) == 0) %>%
+    ungroup()
+  
+  # Create indicator for censoring
+  data <- data %>%
+    group_by(id) %>%
+    mutate(censored = ifelse(row_number() == n() & Y_any == 0, 1, 0)) %>%
+    ungroup()
+  
+  # Split into treated and untreated observations
+  untreated_obs <- data[data$D==0,]
+  treated_obs <- data[data$D==1,]
+  
+  # Create FEs for baseline hazard
+  treated_obs$baseline_hazard <- interaction(treated_obs$baseline_hazard_strata,treated_obs$t)
+  untreated_obs$baseline_hazard <- interaction(untreated_obs$baseline_hazard_strata,untreated_obs$t)
+  
+  # Drop treated observations whose baseline hazard strata doesn't show up in untreated
+  bh_mask <- (treated_obs$baseline_hazard %in% untreated_obs$baseline_hazard)
+  rg_mask <- (treated_obs$region %in% untreated_obs$region)
+  treated_obs <- treated_obs[bh_mask & rg_mask,]
+  
+  treated_obs$baseline_hazard <- factor(treated_obs$baseline_hazard,
+                                        levels=levels(untreated_obs$baseline_hazard))
+  
+  treated_obs$region <- factor(treated_obs$region,
+                               levels=levels(untreated_obs$region))
+  
+  # Fit outcome models using untreated observations
+  if (!is.null(covariates)){
+    target_fml <- paste("Y_target ~", paste(covariates, collapse = " + "), " | baseline_hazard + region")
+    competing_fml <- paste("Y_competing ~", paste(covariates, collapse = " + "), " | baseline_hazard + region")
+  }else{
+    target_fml <- "Y_target ~ 1 | baseline_hazard + region"
+    competing_fml <- "Y_competing ~ 1 | baseline_hazard + region"
+  }
+  
+  target_fml <- as.formula(target_fml)
+  competing_fml <- as.formula(competing_fml)
+  
+  # Target event
+  target_mod <- feglm(target_fml,
+                      data = untreated_obs,
+                      family = binomial(link="logit"),
+                      fixef.iter = iter, fixef.tol = tol, fixef.rm = "none")
+  
+  # Competing events
+  competing_mod <- feglm(competing_fml,
+                         data = untreated_obs,
+                         family = binomial(link="logit"),
+                         fixef.iter = iter, fixef.tol = tol, fixef.rm = "none")
+  
+  # Use outcome models to predict counterfactual hazard for treated observations
+  p_target <- predict(target_mod, newdata = treated_obs)
+  p_competing <- predict(competing_mod, newdata = treated_obs)
+  p_any <- p_target + p_competing
+  
+  # Because we fit separate binomial models, sum of all-cause probabilities
+  # can sometimes exceed one. Assuming you have a numerically-stable and well-fit
+  # outcome model, then this occurence should be rare. However, when it happens, 
+  # we'll need to to normalize the output probabilities while preserving share of
+  # each event cause.
+  adjusted_mask <- (p_any > 1.0)
+  p_target[adjusted_mask] <- p_target[adjusted_mask]/p_any[adjusted_mask]
+  p_competing[adjusted_mask] <- p_competing[adjusted_mask]/p_any[adjusted_mask]
+  p_any[adjusted_mask] <- 1.0
+  
+  # Save counterfactual hazard estimates
+  treated_obs$adjusted_prob <- adjusted_mask
+  treated_obs$Y0_target <- p_target
+  treated_obs$Y0_competing <- p_competing
+  treated_obs$Y0_any <- p_any
+  
+  # For untreated observations, set Y0 equal to Y_obs
+  untreated_obs$adjusted_prob <- FALSE
+  untreated_obs$Y0_target <- untreated_obs$Y_target
+  untreated_obs$Y0_competing <- untreated_obs$Y_competing
+  untreated_obs$Y0_any <- untreated_obs$Y_any
+  
+  # Recombine data
+  combined_data <- rbind(untreated_obs,treated_obs)
+  
+  # Compute population attributable fraction
+  paf.est <- combined_data %>% 
+    group_by(across(all_of(group_paf_cols))) %>% 
+    summarize(
+      Y_obs = mean(Y_target),
+      Y0_hat = mean(Y0_target),
+      D = mean(D),
+      PAF = (mean(Y_target) - mean(Y0_target))/mean(Y_target),
+      n = n())
+  
+  return(paf.est)
+}
+
+# Function to estimate the share of flood-attributable delinquencies (or other events), 
+# plus associated standard errors. 
+
+paf_counterfactual_imputation <- function(data,
+                                          id_col="loanid",
+                                          time_col="year",
+                                          event_time_col="time_since_treatment_event",
+                                          treatment_event_col="treatment_event",
+                                          under_treatment_col="under_treatment",
+                                          target_outcome="D60",
+                                          competing_outcomes=c("zero_balance_flag","defeased_released_flag"),
+                                          covariates=NULL,
+                                          paf_strata=NULL,
+                                          baseline_hazard_strata="vintage_term",
+                                          region_strata="cbsa_title",
+                                          cluster_var="zipcode",
+                                          nboot=200,
+                                          alpha=0.05,
+                                          iter=50000,
+                                          tol=1e-6){
+  
+  # Get point estimate of population-attributable fraction (PAF)
+  paf.est <- impute_paf(data,
+                        id_col=id_col,
+                        time_col=time_col,
+                        event_time_col=event_time_col,
+                        treatment_event_col=treatment_event_col,
+                        under_treatment_col=under_treatment_col,
+                        target_outcome=target_outcome,
+                        competing_outcomes=competing_outcomes,
+                        covariates=covariates,
+                        paf_strata=paf_strata,
+                        baseline_hazard_strata=baseline_hazard_strata,
+                        region_strata=region_strata,
+                        iter=iter,
+                        tol=tol)
+  
+  # Get bootstrap replicates of PAF
+  paf.boot.list <- vector("list", length = nboot)
+
+  for (i in 1:nboot){
+    
+    replicate_data <- cluster_bootstrap(data,cluster_var=cluster_var,unit_id=id_col)
+    
+    paf.rep <- impute_paf(replicate_data,
+                          id_col="pseudo_id",
+                          time_col=time_col,
+                          event_time_col=event_time_col,
+                          treatment_event_col=treatment_event_col,
+                          under_treatment_col=under_treatment_col,
+                          target_outcome=target_outcome,
+                          competing_outcomes=competing_outcomes,
+                          covariates=covariates,
+                          paf_strata=paf_strata,
+                          baseline_hazard_strata=baseline_hazard_strata,
+                          region_strata=region_strata,
+                          iter=iter,
+                          tol=tol)
+    
+    paf.rep$replicate <- i
+    paf.boot.list[[i]] <- paf.rep
+    
+  }
+  
+  # Concatenate bootstrapped estimates
+  paf.rep <- bind_rows(paf.boot.list)
+
+  # Get columns over which to calculate grouped PAFs
+  if (!is.null(paf_strata)){
+    group_paf_cols <- c(paf_strata)
+  } else {
+    group_paf_cols <- NULL
+  }
+  
+  # Rename columns
+  paf.est <- paf.est %>% 
+    select(c(group_paf_cols,c("Y_obs","Y0_hat","D","PAF","n"))) %>% 
+    rename(n_cells = n)
+  
+  paf.rep <- paf.rep %>% select(c(group_paf_cols,c("Y_obs","Y0_hat","D","PAF","replicate")))
+  
+  # Calculate bootstrapped SEs, CIs, and p-values for PAF estimates
+  se.est <- paf.rep %>%
+    group_by(across(all_of(group_paf_cols))) %>%
+    summarize(se = sd(PAF))
+  
+  if (!is.null(group_paf_cols)){
+    paf.est <- left_join(paf.est,se.est,by=group_paf_cols)
+  }else{
+    paf.est$se <- se.est$se
+  }
+  
+  z <- qnorm(1-alpha/2)
+  paf.est$ci.lo <- paf.est$PAF - z*paf.est$se
+  paf.est$ci.hi <- paf.est$PAF + z*paf.est$se
+  
+  z_stat = paf.est$PAF/paf.est$se
+  paf.est$p.value <- 2 * pnorm(-abs(z_stat))
+  
+  paf.est <- paf.est %>% relocate(n_cells, .after = last_col())
+  
+  # Combine data into a single object and return results 
+  res <- list(paf.est=paf.est,
+              paf.rep=paf.rep)
+  
+  return(res)
+}
 
 wald_pre_test <- function(b_hat, V, G) {
   # b_hat: numeric vector of k pre-period ATT estimates (original sample)
