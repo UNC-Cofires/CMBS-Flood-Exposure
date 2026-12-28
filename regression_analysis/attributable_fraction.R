@@ -79,7 +79,7 @@ option_list <- list(
   make_option("--filter_op", type = "character", default = "eq"),
   make_option("--filter_val", type = "character", default = NULL),
   make_option("--proptype", type = "character", default = "MF"),
-  make_option("--nboots",    type = "integer",   default = 20)
+  make_option("--nboots",    type = "integer",   default = 200)
 )
 
 params <- parse_args(OptionParser(option_list = option_list))
