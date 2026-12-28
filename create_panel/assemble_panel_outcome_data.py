@@ -112,10 +112,11 @@ loans = pd.merge(loans,prop,on=['masterloanidtrepp','distdate'],how='left')
 
 ### *** REALIZED LOSSES *** ###
 
-losses = loans[['masterloanidtrepp','distdate','origloanbal','realizedloss']]
+losses = loans[['masterloanidtrepp','distdate','origloanbal','obal','realizedloss']]
 losses['year'] = losses['distdate'].dt.year
 
 agg_dict = {'origloanbal':'last',
+            'obal':'first',
             'realizedloss':'last'}
 
 losses = losses.groupby(['masterloanidtrepp','year']).agg(agg_dict).reset_index()
@@ -207,7 +208,7 @@ delinquency_status['ever_D90'] = (delinquency_status['ever_D90'] + delinquency_s
 panel = pd.merge(panel,delinquency_status,on=['masterloanidtrepp','year'],how='left')
 
 # Also attach information on realized losses
-panel = pd.merge(panel,losses[['masterloanidtrepp','year','realizedloss','loss_rate']],on=['masterloanidtrepp','year'],how='left')
+panel = pd.merge(panel,losses[['masterloanidtrepp','year','obal','realizedloss','loss_rate']],on=['masterloanidtrepp','year'],how='left')
 
 ### *** PROPERTY FINANCIALS *** ###
 
@@ -363,6 +364,7 @@ columns = ['masterloanidtrepp',
            'last_obs',
            'origdate',
            'origloanbal',
+           'obal',
            'maturitydate',
            'vintage',
            'securltv',
