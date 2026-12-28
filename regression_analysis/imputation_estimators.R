@@ -598,29 +598,38 @@ cif_counterfactual_imputation <- function(data,
   return(res)
 }
 
-# Function to calculate the share of flood-attributable delinquencies
-# or other events (population attributable fraction)
+# Function to estimate population attributable fractions (PAFs) for 
+# time-to-event outcomes. 
 
-impute_paf <- function(data,
-                       id_col="loanid",
-                       time_col="year",
-                       event_time_col="time_since_treatment_event",
-                       treatment_event_col="treatment_event",
-                       under_treatment_col="under_treatment",
-                       target_outcome="D60",
-                       competing_outcomes=c("zero_balance_flag","defeased_released_flag"),
-                       covariates=NULL,
-                       paf_strata=NULL,
-                       baseline_hazard_strata="vintage_term",
-                       region_strata="cbsa_title",
-                       iter=50000,
-                       tol=1e-6){
+impute_paf_surv <- function(data,
+                            id_col="loanid",
+                            time_col="year",
+                            event_time_col="time_since_treatment_event",
+                            treatment_event_col="treatment_event",
+                            under_treatment_col="under_treatment",
+                            weight_col=NULL,
+                            target_outcome="D60",
+                            competing_outcomes=c("zero_balance_flag","defeased_released_flag"),
+                            covariates=NULL,
+                            paf_strata=NULL,
+                            baseline_hazard_strata="vintage_term",
+                            region_strata="cbsa_title",
+                            iter=50000,
+                            tol=1e-6){
+  
+  # If weight column not specified, set uniform weights
+  if (!is.null(weight_col)){
+    data$w <- data[[weight_col]]
+  }else{
+    data$w <- 1
+  }
   
   # Make sure required columns are present
   required_cols <- c(id_col,
                      time_col,
                      treatment_event_col,
                      under_treatment_col,
+                     "w",
                      baseline_hazard_strata,
                      region_strata,
                      target_outcome)
@@ -665,7 +674,7 @@ impute_paf <- function(data,
   data$Y_any <- as.integer((data$Y_target==1)|(data$Y_competing == 1))
   
   # Get columns of interest
-  relevant_cols <- c("id","t","baseline_hazard_strata","region","D","D_new","r")
+  relevant_cols <- c("id","t","w","baseline_hazard_strata","region","D","D_new","r")
   if (!is.null(covariates)){
     relevant_cols <- c(relevant_cols,covariates)
   }
@@ -766,51 +775,53 @@ impute_paf <- function(data,
   paf.est <- combined_data %>% 
     group_by(across(all_of(group_paf_cols))) %>% 
     summarize(
-      Y_obs = mean(Y_target),
-      Y0_hat = mean(Y0_target),
-      D = mean(D),
-      PAF = (mean(Y_target) - mean(Y0_target))/mean(Y_target),
+      Y_obs =  weighted.mean(Y_target, w = w),
+      Y0_hat = weighted.mean(Y0_target, w = w),
+      D = weighted.mean(D, w = w),
+      PAF = weighted.mean(Y_target - Y0_target, w = w)/weighted.mean(Y_target, w = w),
       n = n())
   
   return(paf.est)
 }
 
-# Function to estimate the share of flood-attributable delinquencies (or other events), 
-# plus associated standard errors. 
+# Function to estimate population attributable fractions (PAFs) for 
+# time-to-event outcomes and associated standard errors. 
 
-paf_counterfactual_imputation <- function(data,
-                                          id_col="loanid",
-                                          time_col="year",
-                                          event_time_col="time_since_treatment_event",
-                                          treatment_event_col="treatment_event",
-                                          under_treatment_col="under_treatment",
-                                          target_outcome="D60",
-                                          competing_outcomes=c("zero_balance_flag","defeased_released_flag"),
-                                          covariates=NULL,
-                                          paf_strata=NULL,
-                                          baseline_hazard_strata="vintage_term",
-                                          region_strata="cbsa_title",
-                                          cluster_var="zipcode",
-                                          nboot=200,
-                                          alpha=0.05,
-                                          iter=50000,
-                                          tol=1e-6){
+estimate_paf_surv <- function(data,
+                              id_col="loanid",
+                              time_col="year",
+                              event_time_col="time_since_treatment_event",
+                              treatment_event_col="treatment_event",
+                              under_treatment_col="under_treatment",
+                              weight_col=NULL,
+                              target_outcome="D60",
+                              competing_outcomes=c("zero_balance_flag","defeased_released_flag"),
+                              covariates=NULL,
+                              paf_strata=NULL,
+                              baseline_hazard_strata="vintage_term",
+                              region_strata="cbsa_title",
+                              cluster_var="zipcode",
+                              nboot=200,
+                              alpha=0.05,
+                              iter=50000,
+                              tol=1e-6){
   
   # Get point estimate of population-attributable fraction (PAF)
-  paf.est <- impute_paf(data,
-                        id_col=id_col,
-                        time_col=time_col,
-                        event_time_col=event_time_col,
-                        treatment_event_col=treatment_event_col,
-                        under_treatment_col=under_treatment_col,
-                        target_outcome=target_outcome,
-                        competing_outcomes=competing_outcomes,
-                        covariates=covariates,
-                        paf_strata=paf_strata,
-                        baseline_hazard_strata=baseline_hazard_strata,
-                        region_strata=region_strata,
-                        iter=iter,
-                        tol=tol)
+  paf.est <- impute_paf_surv(data,
+                             id_col=id_col,
+                             time_col=time_col,
+                             event_time_col=event_time_col,
+                             treatment_event_col=treatment_event_col,
+                             under_treatment_col=under_treatment_col,
+                             weight_col=weight_col,
+                             target_outcome=target_outcome,
+                             competing_outcomes=competing_outcomes,
+                             covariates=covariates,
+                             paf_strata=paf_strata,
+                             baseline_hazard_strata=baseline_hazard_strata,
+                             region_strata=region_strata,
+                             iter=iter,
+                             tol=tol)
   
   # Get bootstrap replicates of PAF
   paf.boot.list <- vector("list", length = nboot)
@@ -819,20 +830,21 @@ paf_counterfactual_imputation <- function(data,
     
     replicate_data <- cluster_bootstrap(data,cluster_var=cluster_var,unit_id=id_col)
     
-    paf.rep <- impute_paf(replicate_data,
-                          id_col="pseudo_id",
-                          time_col=time_col,
-                          event_time_col=event_time_col,
-                          treatment_event_col=treatment_event_col,
-                          under_treatment_col=under_treatment_col,
-                          target_outcome=target_outcome,
-                          competing_outcomes=competing_outcomes,
-                          covariates=covariates,
-                          paf_strata=paf_strata,
-                          baseline_hazard_strata=baseline_hazard_strata,
-                          region_strata=region_strata,
-                          iter=iter,
-                          tol=tol)
+    paf.rep <- impute_paf_surv(replicate_data,
+                               id_col="pseudo_id",
+                               time_col=time_col,
+                               event_time_col=event_time_col,
+                               treatment_event_col=treatment_event_col,
+                               under_treatment_col=under_treatment_col,
+                               weight_col=weight_col,
+                               target_outcome=target_outcome,
+                               competing_outcomes=competing_outcomes,
+                               covariates=covariates,
+                               paf_strata=paf_strata,
+                               baseline_hazard_strata=baseline_hazard_strata,
+                               region_strata=region_strata,
+                               iter=iter,
+                               tol=tol)
     
     paf.rep$replicate <- i
     paf.boot.list[[i]] <- paf.rep
