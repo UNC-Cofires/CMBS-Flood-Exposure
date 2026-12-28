@@ -191,7 +191,7 @@ write(
   file.path(outfolder, "params.json")
 )
 
-### *** ESTIMATE SHARE OF FLOOD-ATTRIBUTABLE DELINQUENCIES *** ###
+### *** ESTIMATE FLOOD-ATTRIBUTABLE FRACTION OF VACANCIES / DELINQUENCIES *** ###
 
 ## Vacancy
 
