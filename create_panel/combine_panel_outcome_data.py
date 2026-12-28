@@ -65,7 +65,24 @@ freddie_loans['proptype']='GSE-MF'
 
 panel = pd.concat([conduit_loans,freddie_loans,fannie_loans]).reset_index(drop=True)
 
-# Clean data types
+### *** ATTACH DATA ON CPI TO ENABLE ADJUSTMENTS FOR INFLATION *** ###
+
+# Calculate average consumer price index (CPI) in each year
+cpi = pd.read_csv(config['paths']['consumer_price_index']).rename(columns={'CPIAUCSL':'cpi'})
+cpi['year'] = pd.to_datetime(cpi['observation_date']).dt.year
+cpi = cpi.groupby('year')[['cpi']].mean().reset_index()
+
+# Get CPI value for target year
+target_year = 2025
+cpi_target = cpi[cpi['year']==target_year]['cpi'].iloc[0]
+
+# Calculate multiplier to convert nominal dollars to constant dollars
+cpi['inflation_multiplier'] = cpi_target/cpi['cpi']
+
+panel = pd.merge(panel,cpi,how='left',on='year')
+
+### *** SAVE TO FILE *** ###
+
 date_cols = list(panel.columns[panel.dtypes == 'timestamp[ns][pyarrow]'])
 object_cols = list(panel.columns[panel.dtypes == 'object'])
 

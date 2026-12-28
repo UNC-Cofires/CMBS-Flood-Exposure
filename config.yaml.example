@@ -23,7 +23,7 @@ paths:
   csa_cbsa_delineations: "/hickory/proj/characklab/projects/kieranf/CMBS/data/census_bureau/CSA_CBSA_delineations/csa_cbsa_delineations.xlsx"
   openfema_policies: "/hickory/proj/characklab/projects/kieranf/OpenFEMA/NfipPoliciesV3.parquet"
   openfema_claims: "/hickory/proj/characklab/projects/kieranf/OpenFEMA/NfipClaimsV3.parquet"
-  claim_clusters: "/hickory/proj/characklab/projects/kieranf/flood_damage_index/data/from_LH/FimaNfipClaimsV2_CLUSTERED.csv"
+  consumer_price_index: "/hickory/proj/characklab/projects/kieranf/CMBS/data/FRED/CPIAUCSL.csv"
   dus_disclose_search_results: "/hickory/proj/characklab/projects/kieranf/CMBS/data/fannie_mae/dus_disclose_search_results/dus_disclose_advanced_search_results_mbs.parquet"
   misa_search_results_deal_info: "/hickory/proj/characklab/projects/kieranf/CMBS/data/freddie_mac/misa_search_results/freddie_mac_misa_deal_info.parquet"
   misa_search_results_annex_a1: "/hickory/proj/characklab/projects/kieranf/CMBS/data/freddie_mac/misa_search_results/freddie_mac_misa_annex_a1.parquet"
@@ -39,7 +39,7 @@ paths:
   ACS5Y2020_geoinfo_by_tract: "/hickory/proj/characklab/projects/kieranf/CMBS/data/census_bureau/data_tables/GEOINFO2020.GEOINFO/GEOINFO2020.GEOINFO-Data.csv"
 api_info:
   # API parameters and keys required to access APIs used in project
-  edgar_user_agent: "Kieran Fitzmason kfitzmason@unc.edu"
+  edgar_user_agent: "Firstname Lastname email@unc.edu"
   mediacloud_api_key: "abc123"
   here_geocoding_api_key: "abc123"
 gis_params:
