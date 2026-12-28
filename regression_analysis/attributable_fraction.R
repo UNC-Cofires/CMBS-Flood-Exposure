@@ -78,7 +78,7 @@ option_list <- list(
   make_option("--filter_var", type = "character", default = NULL),
   make_option("--filter_op", type = "character", default = "eq"),
   make_option("--filter_val", type = "character", default = NULL),
-  make_option("--proptype", type = "character", default = "RT"),
+  make_option("--proptype", type = "character", default = "MF"),
   make_option("--nboots",    type = "integer",   default = 20)
 )
 
@@ -126,12 +126,24 @@ panel_data$vintage_term <- interaction(panel_data$vintage,panel_data$loan_term)
 # Small number of loans have missing vintage or loan term data -- drop them
 panel_data <- panel_data[complete.cases(panel_data[,c("vintage","loan_term","vintage_term")]),]
 
+### *** CREATE ADDITIONAL FIXED EFFECTS *** ###
+
+# Region x Time
+panel_data$region_time <- interaction(panel_data$cbsa_title, panel_data$year)
+
+# Floodzone x Time
+panel_data$floodzone_time <- interaction(panel_data$floodzone, panel_data$year)
+
 ### *** CAST FLOODZONE VARIABLE AS FACTOR *** ###
 
 panel_data$floodzone <- factor(panel_data$floodzone,
                                levels=c("outside_FEMA_floodplains",
                                         "FEMA_100y_floodplain",
                                         "FEMA_500y_floodplain"))
+
+### *** CREATE VACANCY VARIABLE *** ###
+
+panel_data$vacancy <- 100 - panel_data$occ
 
 ### *** FILTER AND SUBSET DATA *** ###
 
@@ -148,6 +160,25 @@ if (!is.null(params$filter_var) & !is.null(params$filter_val)) {
   panel_data <- apply_filter(panel_data, params$filter_var, params$filter_op, params$filter_val)
 }
 
+### ** SPECIFY WEIGHTS *** ###
+
+# Winsorize extreme weights at 99th percentile
+weight_cap <- 0.99
+
+# Delinquency: inflation-adjusted loan balance
+panel_data$weight_D60 <- panel_data$obal*panel_data$inflation_multiplier
+UB <- quantile(panel_data$weight_D60,weight_cap,na.rm=TRUE)
+panel_data$weight_D60 <- pmin(panel_data$weight_D60,UB)
+
+# Vancancy: number of units (multifamily) or square footage (retail and office)
+if(params$proptype %in% c("GSE-MF","MF")){
+  panel_data$weight_vacancy <- panel_data$units
+}else{
+  panel_data$weight_vacancy <- panel_data$rentarea
+}
+UB <- quantile(panel_data$weight_vacancy,weight_cap,na.rm=TRUE)
+panel_data$weight_vacancy <- pmin(panel_data$weight_vacancy,UB)
+
 ### *** SAVE DATA AND COMMAND-LINE ARGUMENTS *** ###
 
 # Save input data
@@ -162,31 +193,128 @@ write(
 
 ### *** ESTIMATE SHARE OF FLOOD-ATTRIBUTABLE DELINQUENCIES *** ###
 
-# By flood zone
-paf_floodzone <- paf_counterfactual_imputation(panel_data,
-                                               event_time_col=params$event_time,
-                                               treatment_event_col=params$treatment_event,
-                                               under_treatment_col=params$treatment_variable,
-                                               target_outcome="D60",
-                                               competing_outcomes=c("zero_balance_flag","defeased_released_flag"),
-                                               covariates=params$covariates,
-                                               paf_strata=c("floodzone"),
-                                               cluster_var=geog_unit,
-                                               nboot=params$nboots)
+## Vacancy
 
-write_parquet(paf_floodzone$paf.est, sink=file.path(outfolder,glue("{params$proptype}_D60_floodzone_paf_est.parquet")))
-write_parquet(paf_floodzone$paf.rep, sink=file.path(outfolder,glue("{params$proptype}_D60_floodzone_paf_rep.parquet")))
-                                                    
-# Overall
-paf_overall <- paf_counterfactual_imputation(panel_data,
-                                             event_time_col=params$event_time,
-                                             treatment_event_col=params$treatment_event,
-                                             under_treatment_col=params$treatment_variable,
-                                             target_outcome="D60",
-                                             competing_outcomes=c("zero_balance_flag","defeased_released_flag"),
-                                             covariates=params$covariates,
-                                             cluster_var=geog_unit,
-                                             nboot=params$nboots)
+# Unweighted, by flood zone
+vacancy_floodzone_uw <- estimate_paf_did(panel_data,
+                                         event_time_col=params$event_time,
+                                         under_treatment_col=params$treatment_variable,
+                                         weight_col=NULL,
+                                         outcome_col="vacancy",
+                                         fixed_effects=c("loanid","region_time","floodzone_time"),
+                                         paf_strata=c("floodzone"),
+                                         cluster_var=geog_unit,
+                                         nboot=params$nboots)
 
-write_parquet(paf_overall$paf.est, sink=file.path(outfolder,glue("{params$proptype}_D60_overall_paf_est.parquet")))
-write_parquet(paf_overall$paf.rep, sink=file.path(outfolder,glue("{params$proptype}_D60_overall_paf_rep.parquet")))
+write_parquet(vacancy_floodzone_uw$paf.est, sink=file.path(outfolder,glue("{params$proptype}_vacancy_floodzone_uw_paf_est.parquet")))
+write_parquet(vacancy_floodzone_uw$paf.rep, sink=file.path(outfolder,glue("{params$proptype}_vacancy_floodzone_uw_paf_rep.parquet")))
+
+
+# Weighted, by flood zone
+vacancy_floodzone_w <- estimate_paf_did(panel_data,
+                                        event_time_col=params$event_time,
+                                        under_treatment_col=params$treatment_variable,
+                                        weight_col="weight_vacancy",
+                                        outcome_col="vacancy",
+                                        fixed_effects=c("loanid","region_time","floodzone_time"),
+                                        paf_strata=c("floodzone"),
+                                        cluster_var=geog_unit,
+                                        nboot=params$nboots)
+
+write_parquet(vacancy_floodzone_w$paf.est, sink=file.path(outfolder,glue("{params$proptype}_vacancy_floodzone_w_paf_est.parquet")))
+write_parquet(vacancy_floodzone_w$paf.rep, sink=file.path(outfolder,glue("{params$proptype}_vacancy_floodzone_w_paf_rep.parquet")))
+
+# Unweighted, overall
+vacancy_overall_uw <- estimate_paf_did(panel_data,
+                                       event_time_col=params$event_time,
+                                       under_treatment_col=params$treatment_variable,
+                                       weight_col=NULL,
+                                       outcome_col="vacancy",
+                                       fixed_effects=c("loanid","region_time","floodzone_time"),
+                                       paf_strata=NULL,
+                                       cluster_var=geog_unit,
+                                       nboot=params$nboots)
+
+write_parquet(vacancy_overall_uw$paf.est, sink=file.path(outfolder,glue("{params$proptype}_vacancy_overall_uw_paf_est.parquet")))
+write_parquet(vacancy_overall_uw$paf.rep, sink=file.path(outfolder,glue("{params$proptype}_vacancy_overall_uw_paf_rep.parquet")))
+
+# Weighted, overall
+vacancy_overall_w <- estimate_paf_did(panel_data,
+                                      event_time_col=params$event_time,
+                                      under_treatment_col=params$treatment_variable,
+                                      weight_col="weight_vacancy",
+                                      outcome_col="vacancy",
+                                      fixed_effects=c("loanid","region_time","floodzone_time"),
+                                      paf_strata=NULL,
+                                      cluster_var=geog_unit,
+                                      nboot=params$nboots)
+
+write_parquet(vacancy_overall_w$paf.est, sink=file.path(outfolder,glue("{params$proptype}_vacancy_overall_w_paf_est.parquet")))
+write_parquet(vacancy_overall_w$paf.rep, sink=file.path(outfolder,glue("{params$proptype}_vacancy_overall_w_paf_rep.parquet")))
+
+## Delinquency
+
+# Unweighted, by flood zone
+D60_floodzone_uw <- estimate_paf_surv(panel_data,
+                                      event_time_col=params$event_time,
+                                      treatment_event_col=params$treatment_event,
+                                      under_treatment_col=params$treatment_variable,
+                                      weight_col=NULL,
+                                      target_outcome="D60",
+                                      competing_outcomes=c("zero_balance_flag","defeased_released_flag"),
+                                      covariates=params$covariates,
+                                      paf_strata=c("floodzone"),
+                                      cluster_var=geog_unit,
+                                      nboot=params$nboots)
+
+write_parquet(D60_floodzone_uw$paf.est, sink=file.path(outfolder,glue("{params$proptype}_D60_floodzone_uw_paf_est.parquet")))
+write_parquet(D60_floodzone_uw$paf.rep, sink=file.path(outfolder,glue("{params$proptype}_D60_floodzone_uw_paf_rep.parquet")))
+
+# Weighted, by flood zone
+D60_floodzone_w <- estimate_paf_surv(panel_data,
+                                     event_time_col=params$event_time,
+                                     treatment_event_col=params$treatment_event,
+                                     under_treatment_col=params$treatment_variable,
+                                     weight_col="weight_D60",
+                                     target_outcome="D60",
+                                     competing_outcomes=c("zero_balance_flag","defeased_released_flag"),
+                                     covariates=params$covariates,
+                                     paf_strata=c("floodzone"),
+                                     cluster_var=geog_unit,
+                                     nboot=params$nboots)
+
+write_parquet(D60_floodzone_w$paf.est, sink=file.path(outfolder,glue("{params$proptype}_D60_floodzone_w_paf_est.parquet")))
+write_parquet(D60_floodzone_w$paf.rep, sink=file.path(outfolder,glue("{params$proptype}_D60_floodzone_w_paf_rep.parquet")))
+
+
+# Unweighted, overall
+D60_overall_uw <- estimate_paf_surv(panel_data,
+                                    event_time_col=params$event_time,
+                                    treatment_event_col=params$treatment_event,
+                                    under_treatment_col=params$treatment_variable,
+                                    weight_col=NULL,
+                                    target_outcome="D60",
+                                    competing_outcomes=c("zero_balance_flag","defeased_released_flag"),
+                                    covariates=params$covariates,
+                                    paf_strata=NULL,
+                                    cluster_var=geog_unit,
+                                    nboot=params$nboots)
+
+write_parquet(D60_overall_uw$paf.est, sink=file.path(outfolder,glue("{params$proptype}_D60_overall_uw_paf_est.parquet")))
+write_parquet(D60_overall_uw$paf.rep, sink=file.path(outfolder,glue("{params$proptype}_D60_overall_uw_paf_rep.parquet")))
+
+# Weighted, overall
+D60_overall_w <- estimate_paf_surv(panel_data,
+                                   event_time_col=params$event_time,
+                                   treatment_event_col=params$treatment_event,
+                                   under_treatment_col=params$treatment_variable,
+                                   weight_col="weight_D60",
+                                   target_outcome="D60",
+                                   competing_outcomes=c("zero_balance_flag","defeased_released_flag"),
+                                   covariates=params$covariates,
+                                   paf_strata=NULL,
+                                   cluster_var=geog_unit,
+                                   nboot=params$nboots)
+
+write_parquet(D60_overall_w$paf.est, sink=file.path(outfolder,glue("{params$proptype}_D60_overall_w_paf_est.parquet")))
+write_parquet(D60_overall_w$paf.rep, sink=file.path(outfolder,glue("{params$proptype}_D60_overall_w_paf_rep.parquet")))
