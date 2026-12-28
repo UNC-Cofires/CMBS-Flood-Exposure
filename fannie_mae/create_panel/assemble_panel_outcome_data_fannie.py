@@ -91,11 +91,12 @@ operating_statements = operating_statements.sort_values(by=['Loan Number','state
 
 ### *** REALIZED LOSSES *** ###
 
-losses = loans[['Loan Number','Reporting Period Date','Original UPB','Lifetime Net Credit Loss Amount']]
+losses = loans[['Loan Number','Reporting Period Date','Original UPB','UPB - Current','Lifetime Net Credit Loss Amount']]
 
 losses['year'] = losses['Reporting Period Date'].dt.year
 
 agg_dict = {'Original UPB':'last',
+            'UPB - Current':'first',
             'Lifetime Net Credit Loss Amount':'last'}
 
 losses = losses.groupby(['Loan Number','year']).agg(agg_dict).reset_index()
@@ -186,7 +187,7 @@ delinquency_status['ever_D90'] = (delinquency_status['ever_D90'] + delinquency_s
 panel = pd.merge(panel,delinquency_status,on=['Loan Number','year'],how='left')
 
 # Also attach information on realized losses
-panel = pd.merge(panel,losses[['Loan Number','year','realizedloss','loss_rate']],on=['Loan Number','year'],how='left')
+panel = pd.merge(panel,losses[['Loan Number','year','UPB - Current','realizedloss','loss_rate']],on=['Loan Number','year'],how='left')
 
 ### *** PROPERTY FINANCIALS *** ###
 
@@ -310,6 +311,7 @@ rename_dict = {'zcta_2020':'zipcode',
                'Loan Number':'loanid',
                'Note Date':'origdate',
                'Original UPB':'origloanbal',
+               'UPB - Current':'obal',
                'Loan Acquisition LTV':'securltv',
                'Underwritten DSCR':'securdscr',
                'Property ID':'propid',
@@ -331,6 +333,7 @@ columns = ['loanid',
            'last_obs',
            'origdate',
            'origloanbal',
+           'obal',
            'maturitydate',
            'securltv',
            'securdscr',
